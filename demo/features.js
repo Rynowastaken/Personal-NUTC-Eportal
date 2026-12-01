@@ -314,12 +314,22 @@ import OpenCC from "opencc-js";
     if (image) { event.preventDefault(); void addImage(image, true); }
   });
   $("resetAppearance").addEventListener("click", () => {
-    Object.assign(state, {scheme:"tonalSpot",colorfulness:1,themeBrightness:1,background:""});
-    $("brightness").value = "100";
-    $("brightness").dispatchEvent(new Event("input", {bubbles:true}));
-    $("backgroundBlur").value = "0";
-    $("backgroundBlur").dispatchEvent(new Event("input", {bubbles:true}));
-    renderAppearance(); persist();
+    Object.assign(state, {
+      scheme: "tonalSpot",
+      colorfulness: 1,
+      themeBrightness: 1,
+      background: "",
+      hitokotoEnabled: false,
+      hitokotoLanguage: "original",
+      hitokotoSpeaker: true,
+      hitokotoSource: true,
+    });
+    quote = null;
+    notify("");
+    renderAppearance();
+    quoteControls();
+    void renderQuote();
+    persist();
   });
   $("demoAcademicProgram").addEventListener("change", event => {
     if (!["day","evening","weekend"].includes(event.target.value)) return;

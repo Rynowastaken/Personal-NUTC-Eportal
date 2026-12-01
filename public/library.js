@@ -1034,16 +1034,36 @@
       pageSize: cleanPageSize,
     });
     const cacheKey = qs.toString();
-    const cached = getClientCatalogCache(cacheKey);
-    if (cached) {
-      const initialData = initLoadedCatalogData(cached);
+    const applyCatalogResult = (rawRes) => {
+      const initialData = initLoadedCatalogData(rawRes);
       state.catalogData = initialData;
+      if (initialData.page !== page) {
+        state.catalogPage = initialData.page;
+        const clampedQs = buildCatalogSearchParams({
+          q,
+          field,
+          scope,
+          preset,
+          sort: state.catalogSort,
+          tags: cleanTags,
+          page: initialData.page,
+          pageSize: cleanPageSize,
+        });
+        const targetUrl = routeUrl("catalog", `?${clampedQs}`);
+        state.lastCatalogSearch = new URL(targetUrl, location.origin).search;
+        history.replaceState(null, "", targetUrl);
+      }
       state.catalogLoading = false;
       render();
-      if (cached.availabilityPending) {
+      if (rawRes?.availabilityPending) {
         void hydrateCatalogAvailability(initialData.items, reqId);
       }
       scheduleNextPagePrefetch(initialData);
+    };
+
+    const cached = getClientCatalogCache(cacheKey);
+    if (cached) {
+      applyCatalogResult(cached);
       return;
     }
 
@@ -1053,14 +1073,7 @@
       const res = await apiJson(`/api/library/catalog/search?${qs}`);
       if (reqId !== catalogRequestSeq) return;
       setClientCatalogCache(cacheKey, res);
-      const initialData = initLoadedCatalogData(res);
-      state.catalogData = initialData;
-      state.catalogLoading = false;
-      render();
-      if (res.availabilityPending) {
-        void hydrateCatalogAvailability(initialData.items, reqId);
-      }
-      scheduleNextPagePrefetch(initialData);
+      applyCatalogResult(res);
     } catch (error) {
       if (reqId !== catalogRequestSeq) return;
       state.catalogError = error?.message || "無法查詢館藏系統。";
@@ -1126,6 +1139,7 @@
       state.calMonth = month;
       state.calLoading = true;
       state.calError = "";
+      state.calNote = "";
       render();
     }
     try {
@@ -1138,6 +1152,17 @@
       if (!silent || (state.calYear === year && state.calMonth === month)) {
         state.calData = res;
         state.calError = "";
+        const actualYear = Number(res?.year);
+        const actualMonth = Number(res?.month);
+        if (actualYear && actualMonth) {
+          state.calYear = actualYear;
+          state.calMonth = actualMonth;
+          if (!silent && (actualYear !== year || actualMonth !== month)) {
+            state.calNote = `官方研究小間系統目前僅顯示 ${actualYear} 年 ${actualMonth} 月可預約資料。`;
+          } else {
+            state.calNote = "";
+          }
+        }
         scheduleLibrarySnapshotSave();
       }
     } catch (error) {
@@ -3414,22 +3439,110 @@
       return renderAuthOrFatalError(state.favoritesErrorObj);
     }
 
-    const query = state.favoritesQuery.trim().toLowerCase();
     const allItems = state.favorites;
-    const filtered = query
-      ? allItems.filter((item) =>
-          [item.title, item.author, item.publisherYear, item.isbn, item.callNumber, item.campus]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase()
-            .includes(query),
-        )
-      : allItems;
+    const getFilteredFavorites = () => {
+      const q = state.favoritesQuery.trim().toLowerCase();
+      return q
+        ? allItems.filter((item) =>
+            [item.title, item.author, item.publisherYear, item.isbn, item.callNumber, item.campus]
+              .filter(Boolean)
+              .join(" ")
+              .toLowerCase()
+              .includes(q),
+          )
+        : allItems;
+    };
 
     const activeList =
       state.lists.find((l) => l.id === state.activeListId) ||
       state.lists.find((l) => l.active) ||
       null;
+
+    const filterResultsHost = h("div", { id: "favoritesResultsHost" });
+    let filterClearBtn = null;
+
+    const renderFavoritesResultsBody = () => {
+      const matched = getFilteredFavorites();
+      if (state.favoritesError) {
+        return h(
+          "div",
+          { class: "notice danger", style: "margin-top:16px;align-items:center" },
+          icon("alert"),
+          h("span", { style: "flex:1" }, state.favoritesError),
+          h(
+            "button",
+            {
+              class: "btn small",
+              type: "button",
+              onclick: () => void loadFavorites({ listId: state.activeListId, force: true }).then(() => render()),
+            },
+            icon("refresh"),
+            "重試",
+          ),
+        );
+      }
+      if (!state.favoritesLoaded && state.favoritesLoading) {
+        return h(
+          "div",
+          { class: "favorites-empty" },
+          h("div", { class: "favorites-empty-mark" }, icon("heart")),
+          h("div", { class: "favorites-empty-title" }, "載入清單中…"),
+        );
+      }
+      if (matched.length) {
+        return h(
+          "div",
+          { class: "mylist-results", role: "tabpanel" },
+          state.catalogView === "grid"
+            ? h(
+                "div",
+                { class: "book-grid" },
+                matched.map((item, idx) => renderBookCard(item, idx)),
+              )
+            : h(
+                "div",
+                { class: "list" },
+                matched.map((item, idx) => renderBookRow(item, idx)),
+              ),
+        );
+      }
+      return h(
+        "div",
+        { class: "favorites-empty", role: "tabpanel" },
+        h("div", { class: "favorites-empty-mark" }, icon(allItems.length ? "search" : "heart")),
+        h(
+          "div",
+          { class: "favorites-empty-title" },
+          allItems.length ? "找不到符合篩選的館藏" : "此清單目前沒有館藏",
+        ),
+        allItems.length
+          ? h(
+              "button",
+              {
+                class: "btn small",
+                type: "button",
+                onclick: () => {
+                  state.favoritesQuery = "";
+                  filterInput.value = "";
+                  syncFavoritesFilterDom();
+                  filterInput.focus();
+                },
+              },
+              "清除篩選",
+            )
+          : h(
+              "a",
+              { class: "btn small primary", href: routeUrl("catalog") },
+              icon("search"),
+              "前往館藏查詢",
+            ),
+      );
+    };
+
+    const syncFavoritesFilterDom = () => {
+      if (filterClearBtn) filterClearBtn.hidden = !state.favoritesQuery;
+      filterResultsHost.replaceChildren(renderFavoritesResultsBody());
+    };
 
     const filterInput = h("input", {
       id: "favoritesFilterInput",
@@ -3439,7 +3552,7 @@
       value: state.favoritesQuery,
       oninput: (e) => {
         state.favoritesQuery = e.target.value;
-        render();
+        syncFavoritesFilterDom();
       },
       "aria-label": "篩選清單書籍",
     });
@@ -3648,6 +3761,25 @@
         )
       : null;
 
+    if (allItems.length) {
+      filterClearBtn = h(
+        "button",
+        {
+          id: "favoritesFilterClearBtn",
+          class: "btn small",
+          type: "button",
+          hidden: !state.favoritesQuery,
+          onclick: () => {
+            state.favoritesQuery = "";
+            filterInput.value = "";
+            syncFavoritesFilterDom();
+            filterInput.focus();
+          },
+        },
+        "清除",
+      );
+    }
+
     const filterRow = allItems.length
       ? h(
           "form",
@@ -3656,20 +3788,7 @@
             onsubmit: (e) => e.preventDefault(),
           },
           filterInput,
-          state.favoritesQuery
-            ? h(
-                "button",
-                {
-                  class: "btn small",
-                  type: "button",
-                  onclick: () => {
-                    state.favoritesQuery = "";
-                    render();
-                  },
-                },
-                "清除",
-              )
-            : null,
+          filterClearBtn,
         )
       : null;
 
@@ -3681,78 +3800,8 @@
       filterRow,
     );
 
-    let bodyNode;
-    if (state.favoritesError) {
-      bodyNode = h(
-        "div",
-        { class: "notice danger", style: "margin-top:16px;align-items:center" },
-        icon("alert"),
-        h("span", { style: "flex:1" }, state.favoritesError),
-        h(
-          "button",
-          {
-            class: "btn small",
-            type: "button",
-            onclick: () => void loadFavorites({ listId: state.activeListId, force: true }).then(() => render()),
-          },
-          icon("refresh"),
-          "重試",
-        ),
-      );
-    } else if (!state.favoritesLoaded && state.favoritesLoading) {
-      bodyNode = h(
-        "div",
-        { class: "favorites-empty" },
-        h("div", { class: "favorites-empty-mark" }, icon("heart")),
-        h("div", { class: "favorites-empty-title" }, "載入清單中…"),
-      );
-    } else if (filtered.length) {
-      bodyNode = h(
-        "div",
-        { class: "mylist-results", role: "tabpanel" },
-        state.catalogView === "grid"
-          ? h(
-              "div",
-              { class: "book-grid" },
-              filtered.map((item, idx) => renderBookCard(item, idx)),
-            )
-          : h(
-              "div",
-              { class: "list" },
-              filtered.map((item, idx) => renderBookRow(item, idx)),
-            ),
-      );
-    } else {
-      bodyNode = h(
-        "div",
-        { class: "favorites-empty", role: "tabpanel" },
-        h("div", { class: "favorites-empty-mark" }, icon(allItems.length ? "search" : "heart")),
-        h(
-          "div",
-          { class: "favorites-empty-title" },
-          allItems.length ? "找不到符合篩選的館藏" : "此清單目前沒有館藏",
-        ),
-        allItems.length
-          ? h(
-              "button",
-              {
-                class: "btn small",
-                type: "button",
-                onclick: () => {
-                  state.favoritesQuery = "";
-                  render();
-                },
-              },
-              "清除篩選",
-            )
-          : h(
-              "a",
-              { class: "btn small primary", href: routeUrl("catalog") },
-              icon("search"),
-              "前往館藏查詢",
-            ),
-      );
-    }
+    filterResultsHost.replaceChildren(renderFavoritesResultsBody());
+    const bodyNode = filterResultsHost;
 
     return h(
       "div",
@@ -4162,6 +4211,7 @@
           1,
           Math.min(maxPages, Math.floor(Number(nextPage) || 1)),
         );
+        pageJumpInput.value = String(clamped);
         if (clamped === (data.startPage || data.page) && data.startPage === data.endPage) return;
         submitSearch(clamped, nextPreset);
         const secEl = mainEl.querySelector(".section");
@@ -4300,10 +4350,14 @@
                     "form",
                     {
                       class: "pager-jump",
+                      novalidate: true,
                       onsubmit: (e) => {
                         e.preventDefault();
                         const target = Number.parseInt(pageJumpInput.value, 10);
-                        if (!Number.isFinite(target)) return;
+                        if (!Number.isFinite(target)) {
+                          pageJumpInput.value = String(endPage);
+                          return;
+                        }
                         goToCatalogPage(target, data.preset);
                       },
                     },
@@ -4821,6 +4875,14 @@
               h("span", null, h("i", { class: "cal-dot" }), "可預約 (10F-1 ~ 10F-7)"),
               h("span", null, h("i", { class: "cal-dot booked" }), "已額滿"),
             ),
+            state.calNote
+              ? h(
+                  "div",
+                  { class: "notice", style: "margin-top:12px" },
+                  icon("alert"),
+                  h("span", null, state.calNote),
+                )
+              : null,
             selectedEntry
               ? h(
                   "div",
@@ -4975,12 +5037,47 @@
       dateEndInput.value = pickedIso;
     });
 
+    const isValidEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+
     const bookingForm = h(
       "form",
       {
         class: "panel",
+        novalidate: true,
         onsubmit: async (e) => {
           e.preventDefault();
+          const dateStart = dateStartInput.value.trim();
+          const dateEnd = dateEndInput.value.trim();
+          const department = deptInput.value.trim();
+          const phone = phoneInput.value.trim();
+          const email = emailInput.value.trim();
+          const altEmail = altEmailInput.value.trim();
+
+          const failValidation = (text, el) => {
+            state.bookingFeedback = { kind: "danger", text };
+            render();
+            requestAnimationFrame(() => el?.focus());
+          };
+
+          if (!dateStart || !dateEnd || dateEnd < dateStart) {
+            return failValidation("借用起始與結束日期不正確。", !dateStart ? dateStartInput : dateEndInput);
+          }
+          if (dateStart === dateEnd) {
+            const pickedDay = (state.calData?.days || []).find((d) => d.dateKey === dateStart);
+            if (pickedDay && Array.isArray(pickedDay.availableRooms)) {
+              if (pickedDay.availableRooms.length === 0) {
+                return failValidation(`${dateStart} 的研究小間已全部預約，請改選其他日期。`, dateStartInput);
+              }
+              if (!pickedDay.availableRooms.includes(roomSelect.value)) {
+                return failValidation(`研究小間 10F-${roomSelect.value} 於 ${dateStart} 已被預約，請改選其他小間。`, roomSelect.querySelector("button") || roomSelect);
+              }
+            }
+          }
+          if (!department) return failValidation("請填寫所屬單位。", deptInput);
+          if (!phone) return failValidation("請填寫聯絡電話。", phoneInput);
+          if (!isValidEmail(email)) return failValidation("請填寫有效的電子郵件。", emailInput);
+          if (!isValidEmail(altEmail)) return failValidation("請填寫有效的備用電子郵件。", altEmailInput);
+
           state.bookingBusy = true;
           state.bookingFeedback = null;
           render();
@@ -4991,12 +5088,12 @@
                 role: roleSelect.value,
                 room: roomSelect.value,
                 timePeriod: periodSelect.value,
-                dateStart: dateStartInput.value,
-                dateEnd: dateEndInput.value,
-                department: deptInput.value.trim(),
-                phone: phoneInput.value.trim(),
-                email: emailInput.value.trim(),
-                altEmail: altEmailInput.value.trim(),
+                dateStart,
+                dateEnd,
+                department,
+                phone,
+                email,
+                altEmail,
               }),
             });
             state.bookingFeedback = { kind: "success", text: reply.message };
@@ -5449,11 +5546,22 @@
         ),
       ];
     }
+    const startPage = Math.max(1, Number(data.startPage || data.page) || 1);
+    const pageSize = Math.max(1, Number(data.pageSize) || state.catalogPageSize || 24);
+    const totalResults = Number(data.totalResults) || 0;
+    const startItem = (startPage - 1) * pageSize + 1;
+    const endItem = totalResults
+      ? Math.min(totalResults, startItem + data.items.length - 1)
+      : startItem + data.items.length - 1;
+    const summaryText =
+      startItem <= 1 && (!totalResults || data.items.length >= totalResults)
+        ? `已顯示全部 ${formatNumber(data.items.length)} 筆館藏`
+        : `已顯示第 ${formatNumber(startItem)}–${formatNumber(endItem)} 筆（共 ${formatNumber(totalResults || endItem)} 筆館藏）`;
     return [
       h(
         "span",
         { class: "meta num" },
-        `已顯示全部 ${formatNumber(data.items.length)} 筆館藏`,
+        summaryText,
       ),
     ];
   }

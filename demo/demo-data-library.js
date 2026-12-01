@@ -9,13 +9,66 @@ function escapeXml(text) {
     .replace(/"/g, "&quot;");
 }
 
+function charDisplayWidth(ch) {
+  const code = ch.codePointAt(0) || 0;
+  return code > 0x2e7f ? 1.9 : 1;
+}
+
+function truncateCoverText(text, maxUnits) {
+  let width = 0;
+  let out = "";
+  const chars = Array.from(String(text || "").trim());
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const w = charDisplayWidth(ch);
+    if (width + w > maxUnits) {
+      return `${out.replace(/[\s,，、.;；:：-]+$/, "")}…`;
+    }
+    width += w;
+    out += ch;
+  }
+  return out;
+}
+
+function wrapCoverTitle(title, maxUnits = 15, maxLines = 2) {
+  const clean = String(title || "").trim().replace(/\s+/g, " ");
+  if (!clean) return ["館藏書目"];
+  const tokens = clean.match(/[A-Za-z0-9.+_-]+\s*|[^\sA-Za-z0-9.+_-]\s*/g) || Array.from(clean);
+  const measure = (s) => Array.from(s).reduce((sum, ch) => sum + charDisplayWidth(ch), 0);
+  const lines = [];
+  let current = "";
+  let idx = 0;
+
+  while (idx < tokens.length && lines.length < maxLines) {
+    const token = tokens[idx];
+    const candidate = `${current}${token}`.trimEnd();
+    if (!current || measure(candidate) <= maxUnits) {
+      current += token;
+      idx++;
+      continue;
+    }
+    lines.push(current.trimEnd());
+    current = "";
+  }
+  if (current.trim()) lines.push(current.trimEnd());
+
+  if (idx < tokens.length) {
+    const lastIdx = Math.min(lines.length, maxLines) - 1;
+    lines[lastIdx] = truncateCoverText(`${lines[lastIdx]} ${tokens.slice(idx).join("")}`, maxUnits - 1.2);
+  } else if (lines.length > maxLines) {
+    lines.length = maxLines;
+    lines[maxLines - 1] = truncateCoverText(lines[maxLines - 1], maxUnits - 1.2);
+  }
+  return lines.slice(0, maxLines);
+}
+
 function makeBookCoverDataUri({ title, author, callNumber, bg, accent, badge }) {
-  const shortTitle = escapeXml(String(title || "").slice(0, 18));
-  const titleLine1 = escapeXml(String(title || "").slice(0, 9));
-  const titleLine2 = escapeXml(String(title || "").slice(9, 18));
-  const shortAuthor = escapeXml(String(author || "").split(/[，、]/)[0].slice(0, 14));
-  const shortCall = escapeXml(String(callNumber || "").slice(0, 18));
-  const tag = escapeXml(badge || "NUTC LIB");
+  const titleLines = wrapCoverTitle(title, 15.5, 2);
+  const titleLine1 = escapeXml(titleLines[0] || "");
+  const titleLine2 = escapeXml(titleLines[1] || "");
+  const shortAuthor = escapeXml(truncateCoverText(String(author || "").split(/[，、；;]/)[0], 17.5));
+  const shortCall = escapeXml(truncateCoverText(callNumber || "", 22));
+  const tag = escapeXml(truncateCoverText(badge || "NUTC LIB", 11));
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 340" width="240" height="340">`,
@@ -28,15 +81,15 @@ function makeBookCoverDataUri({ title, author, callNumber, bg, accent, badge }) 
     `<rect x="0" y="0" width="14" height="340" fill="rgba(0,0,0,0.34)"/>`,
     `<circle cx="204" cy="54" r="74" fill="${accent}" fill-opacity="0.16"/>`,
     `<circle cx="44" cy="296" r="56" fill="${accent}" fill-opacity="0.1"/>`,
-    `<rect x="28" y="26" width="84" height="22" rx="4" fill="${accent}" fill-opacity="0.22" stroke="${accent}" stroke-opacity="0.45"/>`,
-    `<text x="70" y="41" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="${accent}" letter-spacing="0.06em">${tag}</text>`,
+    `<rect x="28" y="26" width="90" height="22" rx="4" fill="${accent}" fill-opacity="0.22" stroke="${accent}" stroke-opacity="0.45"/>`,
+    `<text x="73" y="41" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700" fill="${accent}" letter-spacing="0.06em">${tag}</text>`,
     titleLine2
-      ? `<text x="28" y="128" font-family="system-ui,sans-serif" font-size="20" font-weight="600" fill="#f7f2f6">${titleLine1}</text><text x="28" y="158" font-family="system-ui,sans-serif" font-size="20" font-weight="600" fill="#f7f2f6">${titleLine2}</text>`
-      : `<text x="28" y="142" font-family="system-ui,sans-serif" font-size="21" font-weight="600" fill="#f7f2f6">${shortTitle}</text>`,
+      ? `<text x="28" y="128" font-family="system-ui,sans-serif" font-size="18.5" font-weight="600" fill="#f7f2f6">${titleLine1}</text><text x="28" y="156" font-family="system-ui,sans-serif" font-size="18.5" font-weight="600" fill="#f7f2f6">${titleLine2}</text>`
+      : `<text x="28" y="142" font-family="system-ui,sans-serif" font-size="20" font-weight="600" fill="#f7f2f6">${titleLine1}</text>`,
     `<line x1="28" y1="184" x2="112" y2="184" stroke="${accent}" stroke-width="2.5" stroke-opacity="0.8"/>`,
-    `<text x="28" y="218" font-family="system-ui,sans-serif" font-size="13" fill="rgba(247,242,246,0.78)">${shortAuthor}</text>`,
+    `<text x="28" y="218" font-family="system-ui,sans-serif" font-size="12.5" fill="rgba(247,242,246,0.78)">${shortAuthor}</text>`,
     `<rect x="28" y="286" width="184" height="28" rx="4" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.12)"/>`,
-    `<text x="38" y="304" font-family="monospace" font-size="11" fill="rgba(247,242,246,0.7)">${shortCall}</text>`,
+    `<text x="36" y="304" font-family="monospace" font-size="10.5" fill="rgba(247,242,246,0.7)">${shortCall}</text>`,
     `</svg>`,
   ].join("");
 
@@ -1125,11 +1178,62 @@ export function createLibraryMockHandler() {
     }
 
     if (p === "/api/library/rooms/carrel/book" && method === "POST") {
-      const room = String(body?.room || "1");
-      const dateStart = String(body?.dateStart || isoDay(1));
-      const dateEnd = String(body?.dateEnd || dateStart);
+      const role = String(body?.role || "學生").trim();
+      const department = String(body?.department || "").trim();
+      const phone = String(body?.phone || "").trim();
+      const altEmail = String(body?.altEmail || "").trim();
+      const timePeriod = String(body?.timePeriod || "2").trim();
+      const room = String(body?.room || "1").trim();
+      const dateStart = String(body?.dateStart || isoDay(1)).trim();
+      const dateEnd = String(body?.dateEnd || dateStart).trim();
+
+      if (!["專任教師", "研究生", "學生"].includes(role)) {
+        return { status: 400, body: { error: "請選擇有效的身份別。" } };
+      }
+      if (!department || !phone || !altEmail) {
+        return { status: 400, body: { error: "請填寫所屬單位、聯絡電話與備用電子郵件。" } };
+      }
+      if (!["1", "2", "3", "4"].includes(timePeriod)) {
+        return { status: 400, body: { error: "請選擇有效的借用時段。" } };
+      }
+      if (!["1", "2", "3", "4", "5", "6", "7"].includes(room)) {
+        return { status: 400, body: { error: "請選擇有效的研究小間編號 (10F-1–10F-7)。" } };
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStart) || !/^\d{4}-\d{2}-\d{2}$/.test(dateEnd) || dateEnd < dateStart) {
+        return { status: 400, body: { error: "借用起始與結束日期不正確。" } };
+      }
+      const startDate = new Date(`${dateStart}T00:00:00Z`);
+      const endDate = new Date(`${dateEnd}T00:00:00Z`);
+      const days = Math.round((endDate - startDate) / 86_400_000) + 1;
+      if (!Number.isFinite(days) || days < 1 || days > 62) {
+        return { status: 400, body: { error: "借用天數超出上限。" } };
+      }
+      const todayIso = isoDay(0);
+      if (dateStart < todayIso) {
+        return { status: 400, body: { error: "無法預約過去的日期。" } };
+      }
+
+      const monthCache = new Map();
+      const getMonth = (year, month) => {
+        const key = `${year}-${month}`;
+        if (!monthCache.has(key)) monthCache.set(key, buildCalendarMonth(year, month));
+        return monthCache.get(key);
+      };
+      for (let i = 0; i < days; i++) {
+        const cur = new Date(startDate.getTime() + i * 86_400_000);
+        const key = cur.toISOString().slice(0, 10);
+        const cal = getMonth(cur.getUTCFullYear(), cur.getUTCMonth() + 1);
+        const dayEntry = cal.days.find((entry) => entry.dateKey === key);
+        if (!dayEntry || dayEntry.availableRooms.length === 0) {
+          return { status: 400, body: { error: `所選日期（${key}）研究小間已全部預約，無法送出。` } };
+        }
+        if (!dayEntry.availableRooms.includes(room)) {
+          return { status: 400, body: { error: `研究小間 10F-${room} 於 ${key} 已被預約，請改選其他小間或日期。` } };
+        }
+      }
+
       const periodLabels = { "1": "整天", "2": "9時-13時", "3": "13時-17時", "4": "17時-21時" };
-      const periodLabel = periodLabels[String(body?.timePeriod || "2")] || "9時-13時";
+      const periodLabel = periodLabels[timePeriod] || "9時-13時";
       const created = {
         targetId: `carrel-${++nextCarrelSeq}`,
         roomNumber: room,

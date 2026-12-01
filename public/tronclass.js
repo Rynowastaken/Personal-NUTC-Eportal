@@ -469,7 +469,7 @@ button.row:first-child { border-top: 0; }
 .settings-close { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border: 1px solid var(--edge); border-radius: 5px; background: rgba(255,255,255,.07); color: var(--muted); cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
 .settings-close:hover { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.18); color: var(--text); }
 .settings-close .i { width: 16px; height: 16px; }
-.settings-body { min-height: 0; overflow-y: auto; padding: 20px 20px 0; overscroll-behavior: contain; }
+.settings-body { min-height: 0; overflow-y: auto; padding: 20px 20px 16px; overscroll-behavior: contain; }
 .settings-section { margin-top: 24px; padding-top: 20px; border-top: 1px solid rgba(255, 255, 255, .10); }
 .settings-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .settings-section h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; font-weight: 600; line-height: 20px; }
@@ -2399,8 +2399,6 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
 
     save.addEventListener("click", async () => {
       if (save.disabled) return;
-      save.disabled = true;
-      setStatus("正在儲存…");
       const body = {
         enabled: enabled.checked,
         provider: providerValue,
@@ -2409,6 +2407,27 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
         clearKey: clearKey.checked,
       };
       if (apiKey.value) body.apiKey = apiKey.value;
+      if (body.baseUrl) {
+        let parsedUrl = null;
+        try {
+          parsedUrl = new URL(body.baseUrl);
+        } catch {
+          parsedUrl = null;
+        }
+        if (
+          !parsedUrl ||
+          !["http:", "https:"].includes(parsedUrl.protocol) ||
+          !parsedUrl.hostname ||
+          parsedUrl.username ||
+          parsedUrl.password
+        ) {
+          setStatus("儲存失敗：API 位址必須為有效的 http 或 https 網址。", "error");
+          baseUrl.focus();
+          return;
+        }
+      }
+      save.disabled = true;
+      setStatus("正在儲存…");
       try {
         const response = await fetch("/api/preferences/ai", {
           method: "POST",

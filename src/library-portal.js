@@ -2073,12 +2073,21 @@ function buildOpacDetailUrl(titleId) {
 function extractPlaceHoldUrlFromDetail(html = "", titleId = "") {
   const source = String(html || "");
   const m = source.match(
-    /(['"])(\/client\/[^'"]*detailnonmodal\.detail\.resultactions:placehold\/[^'"]*)\1/i,
+    /(['"])((?:https?:\/\/[^'"]+)?\/client\/[^'"]*detailnonmodal\.detail\.resultactions(?:_\d+)?:placehold\/[^'"]*)\1/i,
   );
-  if (m?.[2]) {
-    return `${OPAC_ORIGIN}${decodeHtmlEntities(m[2])}`;
+  let rawUrl = m?.[2]
+    ? decodeHtmlEntities(m[2])
+    : `${OPAC_BASE}/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:${titleId}?d=${encodeURIComponent(`ent://SD_ILS/0/SD_ILS:${titleId}~~0`)}`;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl, OPAC_ORIGIN);
+  } catch {
+    return `${OPAC_BASE}/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:${titleId}/false`;
   }
-  return `${OPAC_BASE}/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:${titleId}/false`;
+  if (!/\/(?:true|false)$/i.test(parsed.pathname)) {
+    return addTapestryPathParams(parsed.toString(), "false");
+  }
+  return parsed.toString();
 }
 
 /**
@@ -2203,9 +2212,11 @@ async function fetchOpacHoldContext(cleanId) {
   }
   const raw = await response.text();
   let payload;
+  let parsedJson = true;
   try {
     payload = JSON.parse(raw);
   } catch {
+    parsedJson = false;
     payload = { content: raw };
   }
   const parsed = parseOpacHoldDialog(payload, { fallbackTitleId: cleanId });
@@ -2214,6 +2225,13 @@ async function fetchOpacHoldContext(cleanId) {
       "館藏系統登入狀態已逾時，請重新登入 OPAC。",
       "LIBRARY_OPAC_LOGIN_REQUIRED",
       401,
+    );
+  }
+  if (!parsedJson && !parsed.holdable && !parsed.errorMessage && /<title>\s*系統錯誤\s*<\/title>/i.test(raw)) {
+    throw libraryError(
+      "官方館藏系統暫時無法開啟預約畫面，請在官方館藏系統確認。",
+      "LIBRARY_OPAC_UNAVAILABLE",
+      502,
     );
   }
   return { ...parsed, detailUrl };

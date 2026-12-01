@@ -598,11 +598,43 @@ export function createTronclassMockHandler() {
     if (p === "/api/preferences/ai") {
       if (method === "GET") return { status: 200, body: { ai: aiConfig } };
       if (method === "POST" || method === "PUT") {
+        const enabled = body?.enabled !== false;
+        const provider = body?.provider === "openai" ? "openai" : "opencode-go";
+        const rawUrl = String(body?.baseUrl ?? "").trim();
+        const rawModel = String(body?.model ?? "").trim();
+        if (rawUrl.length > 500) {
+          return { status: 400, body: { error: "API 位址不可超過 500 個字元。" } };
+        }
+        let cleanUrl = rawUrl;
+        if (!cleanUrl) {
+          if (enabled) return { status: 400, body: { error: "啟用 AI 助手時必須填寫 API 位址。" } };
+        } else {
+          let parsed;
+          try {
+            parsed = new URL(cleanUrl);
+          } catch {
+            return { status: 400, body: { error: "API 位址必須為完整的 http 或 https 網址。" } };
+          }
+          if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) {
+            return { status: 400, body: { error: "API 位址只支援未夾帶帳號密碼的 http 或 https 網址。" } };
+          }
+          const localHost = ["localhost", "127.0.0.1"].includes(parsed.hostname);
+          if (enabled && parsed.protocol !== "https:" && !localHost) {
+            return { status: 400, body: { error: "API 位址必須使用 https（本機 localhost 除外）。" } };
+          }
+          cleanUrl = parsed.toString().replace(/\/+$/, "");
+        }
+        if (rawModel.length > 120) {
+          return { status: 400, body: { error: "模型名稱不可超過 120 個字元。" } };
+        }
+        if (enabled && !rawModel) {
+          return { status: 400, body: { error: "啟用 AI 助手時必須填寫模型名稱。" } };
+        }
         aiConfig = {
-          enabled: body?.enabled !== false,
-          provider: body?.provider === "openai" ? "openai" : "opencode-go",
-          baseUrl: String(body?.baseUrl || aiConfig.baseUrl),
-          model: String(body?.model || aiConfig.model),
+          enabled,
+          provider,
+          baseUrl: cleanUrl,
+          model: rawModel,
           hasKey: body?.clearKey ? false : Boolean(body?.apiKey || aiConfig.hasKey),
         };
         return { status: 200, body: { ai: aiConfig } };

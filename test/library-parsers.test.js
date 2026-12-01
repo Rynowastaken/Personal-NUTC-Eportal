@@ -375,6 +375,15 @@ test("parseCarrelForm, parseCarrelCalendar, and parseCarrelReservations handle A
   assert.equal(cal.month, 11);
   assert.deepEqual(cal.prevTarget, { target: "cal", arg: "V8000" });
   assert.deepEqual(cal.nextTarget, { target: "cal", arg: "V8100" });
+
+  const reversedCalHtml = `
+    <div>2026年12月</div>
+    <a title="移至上一個月" href="javascript:__doPostBack('cal','V9100')">&lt;</a>
+    <a title="移至下一個月" href="javascript:__doPostBack('cal','V9200')">&gt;</a>
+  `;
+  const reversedCal = parseCarrelCalendar(reversedCalHtml);
+  assert.deepEqual(reversedCal.prevTarget, { target: "cal", arg: "V9100" });
+  assert.deepEqual(reversedCal.nextTarget, { target: "cal", arg: "V9200" });
   assert.equal(cal.days.length, 2);
   assert.deepEqual(cal.days[0].availableRooms, ["1", "2", "3"]);
   assert.equal(cal.days[0].dateKey, "2026-11-24");
@@ -776,4 +785,26 @@ test("parseOpacHoldDialog extracts error notices and multi-select hold forms", (
   assert.equal(okParsed.items[0].pickupOptions.length, 2);
   assert.equal(okParsed.items[0].volumeOptions[0].value, "v.1");
   assert.equal(okParsed.items[0].itemId, "380816");
+
+  // Tapestry evalScript object wrapper shape in `inits`
+  const evalObjParsed = parseOpacHoldDialog(
+    {
+      inits: [
+        {
+          evalScript: [
+            "closeModal($J('#loginModal'));PlaceHoldDialog.setup('現在預約','/client/zh_TW/NUTC/search/detailnonmodal.placeholdnonmobile:holditems?d=ent%3A84337','',false);",
+          ],
+        },
+      ],
+      content: okParsed.items.length
+        ? `<div class="holdTitle" id="SD_ILS:84337">經濟學</div><select id="pickupSelectSD_ILS:84337"><option value="SM" selected>三民總館</option></select><button onclick="submitHolds('1')">送出</button>`
+        : "",
+    },
+    { fallbackTitleId: "84337" },
+  );
+  assert.equal(
+    evalObjParsed.holdUrl,
+    "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/detailnonmodal.placeholdnonmobile:holditems?d=ent%3A84337",
+  );
+  assert.equal(evalObjParsed.holdable, true);
 });

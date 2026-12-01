@@ -1578,6 +1578,48 @@ test("getOpacHoldPreview and placeOpacHold require OPAC auth and submit Tapestry
       (err) => err?.code === "LIBRARY_OPAC_LOGIN_REQUIRED" && err?.statusCode === 401,
     );
     assert.equal(calledPlaceHold, false);
+
+    // 4. Full https:// detailnonmodal.detail.resultactions:placehold URL without /false gets /false appended before ?d=...
+    let requestedHoldUrl = "";
+    globalThis.fetch = async (input, init) => {
+      const u = String(input);
+      if (u.includes("/search/account")) {
+        return new Response(
+          "<html><body><div id='checkoutsTab'>借閱 總計: 0</div></body></html>",
+          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+      }
+      if (u.includes("/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:84337/one")) {
+        return new Response(
+          `<script>placeHold('https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:84337?d=ent%3A84337');</script>`,
+          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+        );
+      }
+      if (u.includes("resultactions:placehold/")) {
+        requestedHoldUrl = u;
+        return new Response(
+          JSON.stringify({
+            inits: [
+              {
+                evalScript: [
+                  "PlaceHoldDialog.setup('現在預約','/client/zh_TW/NUTC/search/detailnonmodal.placeholdnonmobile:holditems?d=ent%3A84337','',false);",
+                ],
+              },
+            ],
+            content: `<div class="holdTitle" id="SD_ILS:84337">經濟學</div><select id="pickupSelectSD_ILS:84337"><option value="SM" selected>三民總館</option></select><button onclick="submitHolds('1')">送出</button>`,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return prevFetch(input, init);
+    };
+    const fullUrlPreview = await getOpacHoldPreview("84337");
+    assert.equal(
+      requestedHoldUrl,
+      "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:84337/false?d=ent%3A84337",
+    );
+    assert.equal(fullUrlPreview.holdable, true);
+    assert.equal(fullUrlPreview.items[0].holdId, "SD_ILS:84337");
   } finally {
     globalThis.fetch = realFetch;
     await clearLibrarySession();

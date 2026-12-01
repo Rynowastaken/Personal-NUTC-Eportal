@@ -172,6 +172,56 @@ export function initDemoHub({ hub, fontUrl, apiHandler }) {
     },
   };
 
+  function isBlockedExternalAnchor(link) {
+    if (!link) return false;
+    if (link.hasAttribute("data-demo-external")) return true;
+    const rawHref = link.getAttribute("href") || "";
+    if (!rawHref || rawHref.startsWith("blob:")) return false;
+    return (
+      link.hasAttribute("data-classic") ||
+      rawHref.startsWith("#demo-external") ||
+      /^\/(go|library\/open)\//.test(rawHref) ||
+      rawHref.includes("nutc.edu.tw") ||
+      rawHref.includes("sirsidynix.net") ||
+      rawHref.startsWith("https://example.edu.tw")
+    );
+  }
+
+  function neutralizeBlockedAnchors(root) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    const anchors = root.matches?.("a[href]")
+      ? [root, ...root.querySelectorAll("a[href]")]
+      : root.querySelectorAll("a[href]");
+    for (const link of anchors) {
+      if (!isBlockedExternalAnchor(link)) continue;
+      const rawHref = link.getAttribute("href") || "";
+      if (rawHref !== "#demo-external") {
+        link.setAttribute("data-demo-external", rawHref);
+        link.setAttribute("href", "#demo-external");
+      }
+      if (link.hasAttribute("target")) link.removeAttribute("target");
+    }
+  }
+
+  neutralizeBlockedAnchors(document.body);
+  const linkObserver = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.type === "attributes") {
+        neutralizeBlockedAnchors(m.target);
+      } else {
+        for (const node of m.addedNodes) {
+          if (node.nodeType === 1) neutralizeBlockedAnchors(node);
+        }
+      }
+    }
+  });
+  linkObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["href", "data-classic", "target"],
+  });
+
   // Capture clicks on classic/external/SSO/mock-download anchors before hub listeners run.
   document.addEventListener(
     "click",
@@ -188,15 +238,7 @@ export function initDemoHub({ hub, fontUrl, apiHandler }) {
         return;
       }
 
-      const isBlockedPath =
-        link.hasAttribute("data-classic") ||
-        rawHref.startsWith("#demo-external") ||
-        /^\/(go|library\/open)\//.test(rawHref) ||
-        rawHref.includes("nutc.edu.tw") ||
-        rawHref.includes("sirsidynix.net") ||
-        rawHref.startsWith("https://example.edu.tw");
-
-      if (isBlockedPath) {
+      if (isBlockedExternalAnchor(link)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         const label = link.textContent?.trim() || "校方系統";

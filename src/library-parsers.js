@@ -1257,14 +1257,21 @@ export function parseCarrelCalendar(html = "", fallback = {}) {
 
   let prevTarget = null;
   let nextTarget = null;
-  const navMatches = [
-    ...source.matchAll(
-      /<a\b[^>]*href="javascript:__doPostBack\('([^']+)','([^']+)'\)"[^>]*title="([^"]*)"/gi,
-    ),
-  ];
-  for (const [, target, arg, title] of navMatches) {
-    if (title.includes("上一個月")) prevTarget = { target, arg };
-    else if (title.includes("下一個月")) nextTarget = { target, arg };
+  const anchorMatches = [...source.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)];
+  for (const [, attrs, inner] of anchorMatches) {
+    const postBack = attrs.match(
+      /href=(["'])javascript:__doPostBack\('([^']+)','([^']*)'\)\1/i,
+    );
+    if (!postBack) continue;
+    const title = decodeHtmlEntities(
+      firstMatch(attrs, /\btitle=(["'])([\s\S]*?)\1/i, 2),
+    );
+    const label = stripHtml(inner);
+    if (/(上一個月|前一個月|上月|\bprev)/i.test(title) || /^[<‹«]$/.test(label)) {
+      prevTarget = { target: postBack[2], arg: postBack[3] };
+    } else if (/(下一個月|後一個月|下月|\bnext)/i.test(title) || /^[>›»]$/.test(label)) {
+      nextTarget = { target: postBack[2], arg: postBack[3] };
+    }
   }
 
   const days = [];
@@ -1947,11 +1954,22 @@ function parseSelectOptions(selectHtml = "") {
   return options;
 }
 
+function collectTapestryInitStrings(node, out = []) {
+  if (typeof node === "string") {
+    out.push(node);
+  } else if (Array.isArray(node)) {
+    for (const item of node) collectTapestryInitStrings(item, out);
+  } else if (node && typeof node === "object") {
+    for (const val of Object.values(node)) collectTapestryInitStrings(val, out);
+  }
+  return out;
+}
+
 /**
  * Parse SirsiDynix OPAC `:placehold` JSON/HTML response (`PlaceHoldNonMobile`).
  */
 export function parseOpacHoldDialog(payload = null, { fallbackTitleId = "" } = {}) {
-  const inits = Array.isArray(payload?.inits) ? payload.inits.join("\n") : "";
+  const inits = collectTapestryInitStrings(payload?.inits).join("\n");
   const content =
     typeof payload === "string" ? payload : String(payload?.content || "");
   const combined = `${inits}\n${content}`;
