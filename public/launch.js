@@ -28,6 +28,8 @@ const handoffTarget =
 
 let startedAt = performance.now();
 let elapsedTimer = null;
+let busyRetryTimer = null;
+let launchLoginAttachOnly = false;
 let lastStageKey = "";
 let activeJobId = "";
 let stopped = false;
@@ -49,9 +51,16 @@ const stageLabels = {
   error: "error",
 };
 
+function clearBusyRetryTimer() {
+  if (busyRetryTimer) {
+    clearTimeout(busyRetryTimer);
+    busyRetryTimer = null;
+  }
+}
+
 // Same named failures and recovery copy as the server login page; the raw
 // Playwright text is kept for the collapsed technical detail only.
-function describeLaunchError(message, code) {
+function describeLaunchError(message, code, meta = {}) {
   if (/Executable doesn't exist|playwright install|browser executable[^\n]*not found/i.test(message)) {
     return {
       code: "EPORTAL_BROWSER_NOT_INSTALLED",
@@ -66,8 +75,37 @@ function describeLaunchError(message, code) {
       message: "登入服務缺少 Chromium 系統函式庫。請由伺服器管理員安裝 Playwright 的系統依賴（npx playwright install-deps chromium）。",
     };
   }
+  const isBusy =
+    code === "EPORTAL_PROFILE_BUSY" ||
+    meta?.status === 409 ||
+    /currently in use/i.test(message);
+  if (isBusy) {
+    const bridgeActive =
+      Boolean(meta?.loginBridge?.active) || meta?.busyReason === "login-bridge";
+    if (bridgeActive) {
+      return {
+        code: "EPORTAL_PROFILE_BUSY",
+        title: "需要完成 ePortal 登入",
+        message: "目前有正在進行的 Server ePortal 登入工作階段，請先完成登入後再開啟系統。",
+        showLogin: true,
+        attachLogin: true,
+        autoRetry: false,
+        hideRaw: true,
+      };
+    }
+    return {
+      code: "EPORTAL_PROFILE_BUSY",
+      title: "Server ePortal 正在忙碌",
+      message: "目前有其他背景作業正在使用瀏覽器設定檔，系統將自動重試。",
+      showLogin: false,
+      attachLogin: false,
+      autoRetry: true,
+      retryAfterMs: Number(meta?.retryAfterMs) || 3000,
+      hideRaw: true,
+    };
+  }
   if (code === "EPORTAL_LOGIN_REQUIRED") {
-    return { code, title: "需要登入 Server ePortal", message };
+    return { code, title: "需要登入 Server ePortal", message, showLogin: true };
   }
   if (code === "EPORTAL_UPSTREAM_UNAVAILABLE") {
     return { code, title: "校方 ePortal 服務異常", message };
@@ -102,6 +140,10 @@ async function request(path, options = {}) {
       data.error || `Request failed (${response.status})`,
     );
     error.code = data.code || "";
+    error.status = response.status;
+    error.retryAfterMs = data.retryAfterMs;
+    error.busyReason = data.busyReason || "";
+    error.loginBridge = data.loginBridge || null;
     throw error;
   }
 
@@ -183,6 +225,11 @@ function renderJob(job) {
     showError(
       job.error?.message || job.detail || "Module launch failed.",
       job.error?.code || "",
+      {
+        retryAfterMs: job.error?.retryAfterMs ?? job.retryAfterMs,
+        busyReason: job.error?.busyReason ?? job.busyReason ?? "",
+        loginBridge: job.error?.loginBridge ?? job.loginBridge ?? null,
+      },
     );
     return;
   }
@@ -196,20 +243,30 @@ function renderJob(job) {
   appendLog(job.stage, job.detail || "", job.elapsedMs);
 }
 
-function showError(rawMessage, rawCode = "") {
+function showError(rawMessage, rawCode = "", meta = {}) {
   if (stopped) return;
   stopped = true;
+  clearBusyRetryTimer();
   const raw = String(rawMessage || "");
-  const { code, title, message } = describeLaunchError(raw, rawCode);
-  const showRaw = message === raw ? isRawError(raw) : true;
+  const info = describeLaunchError(raw, rawCode, meta);
+  const { code, title, message } = info;
+  const showRaw = info.hideRaw ? false : (message === raw ? isRawError(raw) : true);
   stopElapsedClock();
-  launchSpinner.querySelector("svg")?.classList.remove("animate-spin");
-  launchSpinner.querySelector("svg:not(.launch-failed-icon)")?.classList.add("hidden");
-  launchSpinner.querySelector(".launch-failed-icon")?.classList.remove("hidden");
-  launchSpinner.classList.add("border-[#f07178]/30", "bg-[#f07178]/[.10]", "text-[#f4a0a5]");
-  launchStage.textContent = "錯誤";
-  launchStage.classList.remove("text-[var(--accent)]");
-  launchStage.classList.add("text-[#f4a0a5]");
+
+  if (info.autoRetry) {
+    launchStage.textContent = "等待重試";
+    launchStage.classList.remove("text-[#f4a0a5]");
+    launchStage.classList.add("text-[var(--accent)]");
+  } else {
+    launchSpinner.querySelector("svg")?.classList.remove("animate-spin");
+    launchSpinner.querySelector("svg:not(.launch-failed-icon)")?.classList.add("hidden");
+    launchSpinner.querySelector(".launch-failed-icon")?.classList.remove("hidden");
+    launchSpinner.classList.add("border-[#f07178]/30", "bg-[#f07178]/[.10]", "text-[#f4a0a5]");
+    launchStage.textContent = "錯誤";
+    launchStage.classList.remove("text-[var(--accent)]");
+    launchStage.classList.add("text-[#f4a0a5]");
+  }
+
   launchErrorTitle.textContent = title;
   launchErrorMessage.textContent = message === raw && showRaw
     ? "伺服器回傳了未預期的錯誤。請展開下方的技術細節，或檢查伺服器日誌。"
@@ -219,10 +276,12 @@ function showError(rawMessage, rawCode = "") {
   launchErrorRaw.open = false;
   launchDetail.textContent = title + "。";
   launchError.classList.remove("hidden");
-  launchLogin.classList.toggle(
-    "hidden",
-    code !== "EPORTAL_LOGIN_REQUIRED",
-  );
+
+  launchLoginAttachOnly = Boolean(info.attachLogin);
+  const showLoginButton = code === "EPORTAL_LOGIN_REQUIRED" || Boolean(info.showLogin);
+  launchLogin.textContent = launchLoginAttachOnly ? "繼續登入 ePortal" : "登入 Server ePortal";
+  launchLogin.classList.toggle("hidden", !showLoginButton);
+
   launchOfficialEportal?.classList.toggle(
     "hidden",
     !["EPORTAL_HANDOFF_SESSION_BOUND", "EPORTAL_HANDOFF_UNAVAILABLE"].includes(code),
@@ -232,9 +291,18 @@ function showError(rawMessage, rawCode = "") {
     y: 8,
     scale: 0.985,
   });
+
+  if (info.autoRetry) {
+    const delayMs = Math.max(1000, Number(info.retryAfterMs) || 3000);
+    busyRetryTimer = window.setTimeout(() => {
+      clearBusyRetryTimer();
+      void startLaunch();
+    }, delayMs);
+  }
 }
 
 function continueReadyJob(jobId) {
+  clearBusyRetryTimer();
   stopElapsedClock();
   launchSpinner.querySelector("svg")?.classList.remove("animate-spin");
   launchStage.textContent = "transferring";
@@ -279,7 +347,9 @@ async function pollJob(jobId) {
 }
 
 async function startLaunch() {
+  clearBusyRetryTimer();
   stopped = false;
+  launchLoginAttachOnly = false;
   activeJobId = "";
   lastStageKey = "";
   launchLog.replaceChildren();
@@ -321,21 +391,39 @@ async function startLaunch() {
     renderJob(data.job);
     await pollJob(activeJobId);
   } catch (error) {
-    showError(error?.message || String(error), error?.code || "");
+    showError(error?.message || String(error), error?.code || "", {
+      status: error?.status,
+      retryAfterMs: error?.retryAfterMs,
+      busyReason: error?.busyReason || "",
+      loginBridge: error?.loginBridge || null,
+    });
   }
 }
 
 launchRetry.addEventListener("click", () => {
+  clearBusyRetryTimer();
   void startLaunch();
 });
 
 launchLogin.addEventListener("click", () => {
+  clearBusyRetryTimer();
+  if (launchLoginAttachOnly) {
+    const next = moduleId === "ais" ? "?next=%2Fgo%2Fais" : "";
+    location.assign(`/server-login/${next}`);
+    return;
+  }
   const next = moduleId === "ais" ? "&next=%2Fgo%2Fais" : "";
   location.assign(`/server-login/?force=1${next}`);
 });
 
 launchBack.addEventListener("click", () => {
+  clearBusyRetryTimer();
   location.assign("/");
+});
+
+window.addEventListener("pagehide", () => {
+  clearBusyRetryTimer();
+  stopElapsedClock();
 });
 
 (async () => {

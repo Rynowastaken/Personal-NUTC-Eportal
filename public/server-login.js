@@ -24,6 +24,11 @@ const imageList = document.querySelector("#imageList");
 const fieldList = document.querySelector("#fieldList");
 const actionList = document.querySelector("#actionList");
 const bridgeForm = document.querySelector("#bridgeForm");
+const busyCard = document.querySelector("#busyCard");
+const busyMessage = document.querySelector("#busyMessage");
+const busyCountdown = document.querySelector("#busyCountdown");
+const busyLongWaitNote = document.querySelector("#busyLongWaitNote");
+const busyRetryButton = document.querySelector("#busyRetryButton");
 const errorCard = document.querySelector("#errorCard");
 const errorMessage = document.querySelector("#errorMessage");
 const errorTitle = document.querySelector("#errorTitle");
@@ -31,19 +36,46 @@ const errorCode = document.querySelector("#errorCode");
 const closeButton = document.querySelector("#closeButton");
 const retryButton = document.querySelector("#retryButton");
 
+const TOKEN_STORAGE_KEY = "nutc-login-bridge-token";
+const DEFAULT_BUSY_MESSAGE = "目前有其他背景作業正在使用瀏覽器設定檔，系統會自動重試。";
+const START_TIMEOUT_MS = 20_000;
+const PHASE_TIMEOUT_MS = 60_000;
+const BUSY_LONG_WAIT_MS = 60_000;
+
 let token = "";
 let lastState = null;
 let busy = false;
+let starting = false;
 let startupPollTimer = null;
 let completionPollTimer = null;
 let completionPollUntil = 0;
+let busyWaitTimer = null;
+let busyCountdownInterval = null;
+let busyWaitStartedAt = 0;
+let busyAttempts = 0;
+let unauthorizedRecoveryAttempts = 0;
 const objectUrls = new Set();
 let lastStatusKind = "";
 let lastStatusTitle = "";
 let pageCardShown = false;
-const START_TIMEOUT_MS = 20_000;
-const PHASE_TIMEOUT_MS = 60_000;
 let startupStartedAt = Date.now();
+
+function readStoredToken() {
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredToken(value) {
+  try {
+    if (value) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, value);
+    else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // Private browsing or storage restrictions.
+  }
+}
 
 function renderIcons() {
   if (window.lucide) {
@@ -77,12 +109,130 @@ function setStatus(kind, title) {
   }
 }
 
+function clearStartupPolling() {
+  if (startupPollTimer) {
+    clearTimeout(startupPollTimer);
+    startupPollTimer = null;
+  }
+}
+
 function clearCompletionPolling() {
   if (completionPollTimer) {
     clearTimeout(completionPollTimer);
     completionPollTimer = null;
   }
   completionPollUntil = 0;
+}
+
+function clearBusyWaitTimers() {
+  if (busyWaitTimer) {
+    clearTimeout(busyWaitTimer);
+    busyWaitTimer = null;
+  }
+  if (busyCountdownInterval) {
+    clearInterval(busyCountdownInterval);
+    busyCountdownInterval = null;
+  }
+}
+
+function clearAllTimers() {
+  clearStartupPolling();
+  clearCompletionPolling();
+  clearBusyWaitTimers();
+}
+
+function resetBusyWaitState() {
+  clearBusyWaitTimers();
+  busyWaitStartedAt = 0;
+  busyAttempts = 0;
+  busyCard?.classList.add("hidden");
+  busyLongWaitNote?.classList.add("hidden");
+}
+
+function isProfileBusyError(error) {
+  return (
+    error?.code === "EPORTAL_PROFILE_BUSY" ||
+    error?.status === 409 ||
+    /currently in use/i.test(String(error?.message || ""))
+  );
+}
+
+function isUnauthorizedBridgeError(error) {
+  return (
+    error?.status === 401 ||
+    error?.code === "EPORTAL_LOGIN_BRIDGE_UNAUTHORIZED"
+  );
+}
+
+function enterBusyWait(retryAfterMs, message = "") {
+  clearStartupPolling();
+  clearCompletionPolling();
+  clearBusyWaitTimers();
+
+  if (!busyWaitStartedAt) {
+    busyWaitStartedAt = Date.now();
+  }
+  busyAttempts += 1;
+
+  const requestedMs = Number(retryAfterMs);
+  const baseMs = Number.isFinite(requestedMs) && requestedMs > 0 ? requestedMs : 3_000;
+  const backoffMs = 3_000 + Math.min(busyAttempts - 1, 2) * 1_000;
+  const delayMs = Math.min(5_000, Math.max(baseMs, backoffMs));
+
+  pageCard.classList.add("hidden");
+  errorCard.classList.add("hidden");
+
+  const wasHidden = busyCard?.classList.contains("hidden");
+  busyCard?.classList.remove("hidden");
+
+  if (busyMessage) {
+    const safeCustomMessage =
+      message &&
+      !/currently in use|profile/i.test(message) &&
+      /[\u4e00-\u9fff]/.test(message);
+    busyMessage.textContent = safeCustomMessage ? message : DEFAULT_BUSY_MESSAGE;
+  }
+
+  const updateLongWaitNote = () => {
+    const longWait = Date.now() - busyWaitStartedAt >= BUSY_LONG_WAIT_MS;
+    busyLongWaitNote?.classList.toggle("hidden", !longWait);
+  };
+  updateLongWaitNote();
+
+  let remainingSec = Math.max(1, Math.ceil(delayMs / 1000));
+  if (busyCountdown) {
+    busyCountdown.textContent = `將於 ${remainingSec} 秒後自動重試…`;
+  }
+
+  setStatus("checking", "等待 Server ePortal 釋放…");
+  renderIcons();
+
+  if (wasHidden && busyCard) {
+    void motion?.enter?.(busyCard, {
+      duration: 240,
+      y: 8,
+      scale: 0.985,
+    });
+  }
+
+  busyCountdownInterval = window.setInterval(() => {
+    remainingSec -= 1;
+    if (busyCountdown) {
+      busyCountdown.textContent =
+        remainingSec > 0
+          ? `將於 ${remainingSec} 秒後自動重試…`
+          : "正在重試…";
+    }
+    updateLongWaitNote();
+  }, 1000);
+
+  busyWaitTimer = window.setTimeout(() => {
+    clearBusyWaitTimers();
+    if (busyCountdown) {
+      busyCountdown.textContent = "正在重試…";
+    }
+    void startOrAttachLogin({ preserveBusyClock: true });
+  }, delayMs);
 }
 
 function isLoginSubmitAction(activate, pressEnter) {
@@ -128,6 +278,19 @@ function startCompletionPolling() {
       completionPollTimer = setTimeout(poll, 500);
     } catch (error) {
       clearCompletionPolling();
+      if (isUnauthorizedBridgeError(error) && unauthorizedRecoveryAttempts < 2) {
+        unauthorizedRecoveryAttempts += 1;
+        token = "";
+        writeStoredToken("");
+        void startOrAttachLogin();
+        return;
+      }
+      if (isProfileBusyError(error)) {
+        token = "";
+        writeStoredToken("");
+        enterBusyWait(error?.retryAfterMs, error?.message);
+        return;
+      }
       showError(error.message, error?.code);
     }
   };
@@ -158,6 +321,10 @@ async function bridgeApi(path, options = {}) {
       data.error || `Bridge request failed (${response.status}).`,
     );
     error.code = data.code || "";
+    error.status = response.status;
+    error.retryAfterMs = data.retryAfterMs;
+    error.busyReason = data.busyReason || "";
+    error.loginBridge = data.loginBridge || null;
     throw error;
   }
 
@@ -374,14 +541,20 @@ function leaveLoginPage() {
 
 function render(state) {
   lastState = state;
+  unauthorizedRecoveryAttempts = 0;
 
-  if (startupPollTimer) {
-    clearTimeout(startupPollTimer);
-    startupPollTimer = null;
+  clearStartupPolling();
+  if (state.complete || state.phase !== "waiting-profile") {
+    resetBusyWaitState();
+  } else {
+    clearBusyWaitTimers();
+    busyCard?.classList.add("hidden");
   }
 
   if (state.complete) {
-    clearCompletionPolling();
+    clearAllTimers();
+    token = "";
+    writeStoredToken("");
     errorCard.classList.add("hidden");
     setStatus("valid", "登入完成");
     disposeImages();
@@ -546,11 +719,116 @@ async function refresh() {
       signal: controller.signal,
     }));
   } catch (error) {
+    if (isUnauthorizedBridgeError(error) && unauthorizedRecoveryAttempts < 2) {
+      unauthorizedRecoveryAttempts += 1;
+      token = "";
+      writeStoredToken("");
+      void startOrAttachLogin();
+      return;
+    }
+    if (isProfileBusyError(error)) {
+      token = "";
+      writeStoredToken("");
+      enterBusyWait(error?.retryAfterMs, error?.message);
+      return;
+    }
     showError(error?.name === "AbortError"
       ? "登入狀態查詢逾時，請重試或稍後再試。"
       : error.message, error?.code);
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+async function startOrAttachLogin({ preserveBusyClock = false } = {}) {
+  if (starting) return;
+  starting = true;
+
+  if (!preserveBusyClock) {
+    resetBusyWaitState();
+  }
+  clearStartupPolling();
+  clearCompletionPolling();
+  errorCard.classList.add("hidden");
+  startupStartedAt = Date.now();
+
+  const { force: forceLogin } = loginRequestOptions(location.search);
+
+  try {
+    setStatus("checking", "正在啟動登入工作階段…");
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), START_TIMEOUT_MS);
+    let response;
+    try {
+      response = await fetch("/api/login-bridge/start", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ force: forceLogin }),
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timeout);
+    }
+
+    const state = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      const error = new Error(
+        state.error ||
+          `Unable to start Login Bridge (${response.status}).`,
+      );
+      error.code = state.code || "";
+      error.status = response.status;
+      error.retryAfterMs = state.retryAfterMs;
+      error.busyReason = state.busyReason || "";
+      error.loginBridge = state.loginBridge || null;
+      throw error;
+    }
+
+    if (state.complete) {
+      render(state);
+      return;
+    }
+
+    if (!state.launchPath) {
+      throw new Error("Login Bridge did not return a launch path.");
+    }
+
+    const launchUrl = new URL(state.launchPath, location.origin);
+    const launchFragment = new URLSearchParams(
+      launchUrl.hash.replace(/^#/, ""),
+    );
+    token = launchFragment.get("token") || "";
+
+    if (!token) {
+      throw new Error("Login Bridge did not return a usable token.");
+    }
+
+    writeStoredToken(token);
+    history.replaceState(null, "", location.pathname + location.search);
+
+    if (state.attached) {
+      resetBusyWaitState();
+      setStatus("checking", "已接續進行中的登入工作階段");
+    }
+
+    starting = false;
+    await refresh();
+  } catch (error) {
+    if (isProfileBusyError(error)) {
+      enterBusyWait(error?.retryAfterMs, error?.message);
+      return;
+    }
+    showError(error?.name === "AbortError"
+      ? "啟動登入服務逾時。請按「重試登入」，或稍後再試。"
+      : error?.message || "無法啟動登入服務。", error?.code);
+  } finally {
+    starting = false;
   }
 }
 
@@ -583,6 +861,19 @@ async function submitAction(activate = null, pressEnter = false) {
       startCompletionPolling();
     }
   } catch (error) {
+    if (isUnauthorizedBridgeError(error) && unauthorizedRecoveryAttempts < 2) {
+      unauthorizedRecoveryAttempts += 1;
+      token = "";
+      writeStoredToken("");
+      void startOrAttachLogin();
+      return;
+    }
+    if (isProfileBusyError(error)) {
+      token = "";
+      writeStoredToken("");
+      enterBusyWait(error?.retryAfterMs, error?.message);
+      return;
+    }
     showError(error.message, error?.code);
   } finally {
     busy = false;
@@ -594,12 +885,9 @@ function showError(message, code = "") {
   if (errorTitle) {
     errorTitle.textContent = upstreamUnavailable ? "校方 ePortal 服務異常" : "無法登入";
   }
-  clearCompletionPolling();
-
-  if (startupPollTimer) {
-    clearTimeout(startupPollTimer);
-    startupPollTimer = null;
-  }
+  clearAllTimers();
+  busyCard?.classList.add("hidden");
+  busyLongWaitNote?.classList.add("hidden");
 
   pageCard.classList.add("hidden");
   errorCard.classList.remove("hidden");
@@ -632,16 +920,41 @@ bridgeForm.addEventListener("submit", (event) => {
 });
 
 retryButton?.addEventListener("click", () => {
-  // A retry is explicit user intent; keep the chosen re-login/AIS return mode.
-  location.reload();
+  // Retry in-place cleanly without forcing a full page reload.
+  clearAllTimers();
+  resetBusyWaitState();
+  unauthorizedRecoveryAttempts = 0;
+  token = "";
+  writeStoredToken("");
+  void startOrAttachLogin();
+});
+
+busyRetryButton?.addEventListener("click", () => {
+  clearBusyWaitTimers();
+  busyAttempts = 0;
+  if (busyCountdown) {
+    busyCountdown.textContent = "正在重試…";
+  }
+  void startOrAttachLogin({ preserveBusyClock: true });
 });
 
 closeButton.addEventListener("click", async () => {
-  clearCompletionPolling();
+  clearAllTimers();
+  const activeToken = token;
+  token = "";
+  writeStoredToken("");
 
   try {
-    if (token) {
-      await bridgeApi("/api/login-bridge/stop", { method: "POST" });
+    if (activeToken) {
+      await fetch("/api/login-bridge/stop", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${activeToken}`,
+        },
+      });
     }
   } catch {
     // The bridge may already have completed.
@@ -650,9 +963,14 @@ closeButton.addEventListener("click", async () => {
   location.assign("/");
 });
 
+window.addEventListener("pagehide", () => {
+  clearAllTimers();
+});
+
 (async () => {
   // Hide watchdog errors once the login script actually starts.
   errorCard.classList.add("hidden");
+  busyCard?.classList.add("hidden");
   // Theme initialization can wait on remote preferences/image palette extraction.
   // Never let visual customization block access to the login form.
   setStatus("checking", "正在連接登入服務…");
@@ -674,70 +992,19 @@ closeButton.addEventListener("click", async () => {
 
   const { force: forceLogin } = loginRequestOptions(location.search);
   const fragment = new URLSearchParams(location.hash.replace(/^#/, ""));
-  token = fragment.get("token") || "";
+  const hashToken = fragment.get("token") || "";
+  if (hashToken) {
+    token = hashToken;
+    writeStoredToken(token);
+  } else if (!forceLogin) {
+    token = readStoredToken();
+  }
   history.replaceState(null, "", location.pathname + location.search);
 
-  try {
-    if (!token) {
-      setStatus("checking", "正在啟動登入工作階段…");
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), START_TIMEOUT_MS);
-      let response;
-      try {
-        response = await fetch("/api/login-bridge/start", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ force: forceLogin }),
-        signal: controller.signal,
-        });
-      } finally {
-        window.clearTimeout(timeout);
-      }
-
-      const state = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        const error = new Error(
-          state.error ||
-            `Unable to start Login Bridge (${response.status}).`,
-        );
-        error.code = state.code || "";
-        throw error;
-      }
-
-      if (state.complete) {
-        render(state);
-        return;
-      }
-
-      if (!state.launchPath) {
-        throw new Error("Login Bridge did not return a launch path.");
-      }
-
-      const launchUrl = new URL(state.launchPath, location.origin);
-      const launchFragment = new URLSearchParams(
-        launchUrl.hash.replace(/^#/, ""),
-      );
-      token = launchFragment.get("token") || "";
-
-      if (!token) {
-        throw new Error("Login Bridge did not return a usable token.");
-      }
-
-      history.replaceState(null, "", location.pathname + location.search);
-      await refresh();
-      return;
-    }
-
-    await refresh();
-  } catch (error) {
-    showError(error?.name === "AbortError"
-      ? "啟動登入服務逾時。請按「重試登入」，或稍後再試。"
-      : error?.message || "無法啟動登入服務。", error?.code);
+  if (!token) {
+    await startOrAttachLogin();
+    return;
   }
+
+  await refresh();
 })();

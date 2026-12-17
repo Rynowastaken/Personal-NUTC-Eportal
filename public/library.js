@@ -257,6 +257,9 @@
       const err = new Error(data.error || `Request failed (${res.status})`);
       err.code = data.code || "";
       err.status = res.status;
+      err.retryAfterMs = data.retryAfterMs;
+      err.busyReason = data.busyReason || "";
+      err.loginBridge = data.loginBridge || null;
       throw err;
     }
     return data;
@@ -2784,24 +2787,76 @@
     );
   }
 
+  let busyRetryTimer = null;
+  let busyRetryCount = 0;
+  const MAX_BUSY_AUTO_RETRIES = 6;
+
+  function clearBusyRetryTimer() {
+    if (busyRetryTimer) {
+      clearTimeout(busyRetryTimer);
+      busyRetryTimer = null;
+    }
+  }
+
+  window.addEventListener("pagehide", clearBusyRetryTimer);
+
+  async function retryLibraryAfterBusy() {
+    if (state.favoritesErrorObj) {
+      state.favoritesErrorObj = null;
+      await loadFavorites({ listId: state.activeListId, force: true });
+    } else {
+      await loadOverview({ force: true });
+    }
+    if (!state.overviewError && !state.favoritesErrorObj) {
+      busyRetryCount = 0;
+    }
+    render();
+  }
+
   function renderAuthOrFatalError(error) {
     if (error?.code === "LIBRARY_OPAC_LOGIN_REQUIRED") {
       return renderOpacLoginCard();
     }
     const loginRequired =
       error?.status === 401 || error?.code === "EPORTAL_LOGIN_REQUIRED";
+    const busy =
+      error?.status === 409 ||
+      error?.code === "EPORTAL_PROFILE_BUSY" ||
+      /currently in use/i.test(String(error?.message || ""));
+    const bridgeActive =
+      busy && (Boolean(error?.loginBridge?.active) || error?.busyReason === "login-bridge");
+
+    if (busy && !bridgeActive && !busyRetryTimer && busyRetryCount < MAX_BUSY_AUTO_RETRIES) {
+      busyRetryCount += 1;
+      const delayMs = Math.min(5000, Math.max(3000, Number(error?.retryAfterMs) || 3500));
+      busyRetryTimer = window.setTimeout(() => {
+        busyRetryTimer = null;
+        void retryLibraryAfterBusy();
+      }, delayMs);
+    }
+
+    const title = loginRequired
+      ? "需要登入 Server ePortal"
+      : bridgeActive
+        ? "需要完成 ePortal 登入"
+        : busy
+          ? "Server ePortal 正在忙碌"
+          : "圖書館資料暫時無法讀取";
+
+    const message = loginRequired
+      ? "Server ePortal 的登入工作階段已逾期，請重新登入後再回到圖書館。"
+      : bridgeActive
+        ? "目前有正在進行的 Server ePortal 登入工作階段，請前往繼續登入。"
+        : busy
+          ? "Server ePortal 正在忙碌，請稍候自動重試。"
+          : error?.message || "連線圖書館系統時發生錯誤。";
+
     return h(
       "div",
       { class: "error" },
-      icon(loginRequired ? "lock" : "alert"),
-      h("h1", null, loginRequired ? "需要登入 Server ePortal" : "圖書館資料暫時無法讀取"),
-      h(
-        "p",
-        null,
-        loginRequired
-          ? "Server ePortal 的登入工作階段已逾期，請重新登入後再回到圖書館。"
-          : error?.message || "連線圖書館系統時發生錯誤。",
-      ),
+      icon(loginRequired || bridgeActive ? "lock" : "alert"),
+      h("h1", null, title),
+      h("p", null, message),
       h(
         "div",
         { class: "actions" },
@@ -2814,19 +2869,29 @@
               },
               "登入 Server ePortal",
             )
-          : h(
-              "button",
-              {
-                class: "btn primary",
-                type: "button",
-                onclick: async () => {
-                  await loadOverview({ force: true });
-                  render();
+          : bridgeActive
+            ? h(
+                "a",
+                {
+                  class: "btn primary",
+                  href: "/server-login/?next=%2Flibrary",
                 },
-              },
-              icon("refresh"),
-              "重試",
-            ),
+                "繼續登入 ePortal",
+              )
+            : h(
+                "button",
+                {
+                  class: "btn primary",
+                  type: "button",
+                  onclick: async () => {
+                    clearBusyRetryTimer();
+                    busyRetryCount = 0;
+                    await retryLibraryAfterBusy();
+                  },
+                },
+                icon("refresh"),
+                busy ? "立即重試" : "重試",
+              ),
         h(
           "a",
           { class: "btn", href: "/go/library", target: "_blank", rel: "noopener" },

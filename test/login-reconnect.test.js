@@ -60,8 +60,9 @@ test("forced login bypasses saved-session auto completion and clears ePortal, AI
   assert.match(bridge, /if \(session\.forceLogin\) \{[\s\S]*?clearCookies\([\s\S]*?eportal/);
   assert.match(bridge, /if \(session\.forceLogin\) \{[\s\S]*?PUBLIC_APP_USER_SSO_TOKEN/);
   assert.match(bridge, /if \(!session\.forceLogin && await loginComplete\(page\)\)/);
-  assert.match(bridge, /!force &&[\s\S]*?active &&[\s\S]*?!active\.complete/);
+  assert.match(bridge, /attach !== false &&[\s\S]*?active &&[\s\S]*?!active\.complete/);
   assert.match(server, /force: body\.force === true/);
+  assert.match(server, /attach: body\?\.attach !== false/);
   assert.match(frontend, /body: JSON\.stringify\(\{ force: forceLogin \}\)/);
   assert.match(frontend, /location\.replace\(next\)/);
 });

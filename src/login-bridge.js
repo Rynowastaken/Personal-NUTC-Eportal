@@ -8,8 +8,11 @@ import {
   savePortalSessionCookies,
 } from "./portal-session.js";
 
+const DEFAULT_IDLE_TIMEOUT_MS = 3 * 60_000;
+
 let active = null;
 let startInFlight = null;
+let closingPromise = null;
 
 function hash(value) {
   return crypto.createHash("sha256").update(String(value || "")).digest("hex");
@@ -62,15 +65,54 @@ async function closeBrowser(browser) {
   let timer;
   try {
     await Promise.race([
-      browser.close().catch(() => {}),
+      Promise.resolve()
+        .then(() => browser.close())
+        .catch(() => {}),
       new Promise((resolve) => {
-        timer = setTimeout(resolve, 5_000);
+        timer = setTimeout(() => {
+          try {
+            browser.context?.browser?.()?.process?.()?.kill?.("SIGKILL");
+          } catch {
+            // Best-effort force kill on hung browser process.
+          }
+          resolve();
+        }, 7_500);
         timer.unref?.();
       }),
     ]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+function clearSessionTimers(session) {
+  if (!session) return;
+  if (session.timer) {
+    clearTimeout(session.timer);
+    session.timer = null;
+  }
+  if (session.idleTimer) {
+    clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+  }
+}
+
+function touchSessionIdleTimer(session) {
+  if (!session || session.cancelled || session.complete || session.error) return;
+  if (session.idleTimer) {
+    clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+  }
+  const idleMs = session.idleTimeoutMs;
+  if (!Number.isFinite(idleMs) || idleMs <= 0) return;
+
+  session.idleTimer = setTimeout(() => {
+    if (active === session && !session.complete && !session.error) {
+      bridgeLog("session closed due to client poll inactivity");
+      void closeActive().catch(() => {});
+    }
+  }, idleMs);
+  session.idleTimer.unref?.();
 }
 
 const OAKLOUDS_MAX_ATTEMPTS = 5;
@@ -117,13 +159,57 @@ async function navigateForBridge(page, url, label) {
 }
 
 async function closeActive() {
+  if (closingPromise) {
+    await closingPromise;
+  }
   if (!active) return;
+
   const session = active;
   active = null;
+  session.cancelled = true;
   session.launchToken = null;
+  clearSessionTimers(session);
 
-  if (session.timer) clearTimeout(session.timer);
-  await closeBrowser(session.browser);
+  const teardown = (async () => {
+    const browser = session.browser;
+    session.browser = null;
+    session.page = null;
+
+    if (browser) {
+      await closeBrowser(browser);
+    }
+
+    if (session.preparePromise && (browser || session.prepareSettled)) {
+      let waitTimer;
+      try {
+        await Promise.race([
+          session.preparePromise.catch(() => {}),
+          new Promise((resolve) => {
+            waitTimer = setTimeout(resolve, 6_000);
+            waitTimer.unref?.();
+          }),
+        ]);
+      } finally {
+        clearTimeout(waitTimer);
+      }
+    }
+
+    if (session.browser) {
+      const lateBrowser = session.browser;
+      session.browser = null;
+      session.page = null;
+      await closeBrowser(lateBrowser);
+    }
+  })();
+
+  closingPromise = teardown;
+  try {
+    await teardown;
+  } finally {
+    if (closingPromise === teardown) {
+      closingPromise = null;
+    }
+  }
 }
 
 async function loginComplete(page) {
@@ -353,53 +439,61 @@ function authorize(token) {
   return safeEqualHex(hash(token), active.tokenHash);
 }
 
-async function buildState() {
-  if (!active) {
+async function buildState(session = active) {
+  if (!session || session.cancelled) {
     return { active: false, complete: false };
   }
 
-  if (active.complete) {
+  if (session.complete) {
     return {
       active: false,
       complete: true,
       phase: "complete",
-      expiresAt: active.expiresAt,
+      expiresAt: session.expiresAt,
     };
   }
 
-  if (active.error) {
-    const error = new Error(active.error.message);
-    error.code = active.error.code || "EPORTAL_LOGIN_BRIDGE_START_FAILED";
+  if (session.error) {
+    const error = new Error(session.error.message);
+    error.code = session.error.code || "EPORTAL_LOGIN_BRIDGE_START_FAILED";
     throw error;
   }
 
-  if (active.phase !== "ready") {
+  if (session.phase !== "ready" || !session.page) {
     return {
       active: true,
       complete: false,
-      phase: active.phase,
-      expiresAt: active.expiresAt,
+      phase: session.phase,
+      expiresAt: session.expiresAt,
     };
   }
 
-  if (await loginComplete(active.page)) {
-    active.complete = true;
-    active.phase = "complete";
-    active.launchToken = null;
-    await savePortalSessionCookies(active.browser.context).catch(() => {});
-    await closeBrowser(active.browser);
-    active.browser = null;
+  const page = session.page;
+  if (await loginComplete(page)) {
+    session.complete = true;
+    session.phase = "complete";
+    session.launchToken = null;
+    clearSessionTimers(session);
+    if (session === active && active.browser?.context) {
+      await savePortalSessionCookies(active.browser.context).catch(() => {});
+    } else if (session.browser?.context) {
+      await savePortalSessionCookies(session.browser.context).catch(() => {});
+    }
+    const browser = session.browser;
+    session.browser = null;
+    session.page = null;
+    await closeBrowser(browser);
     bridgeLog("login completed; persistent profile saved");
 
     return {
       active: false,
       complete: true,
       phase: "complete",
-      expiresAt: active.expiresAt,
+      expiresAt: session.expiresAt,
     };
   }
 
-  const pageState = await extractState(active.page);
+  const pageState = await extractState(page);
   const signature = [
     pageState.hostname,
     pageState.path,
@@ -407,11 +501,11 @@ async function buildState() {
     pageState.images.length,
   ].join(":");
 
-  if (active.lastSnapshotSignature !== signature) {
-    active.lastSnapshotSignature = signature;
+  if (session.lastSnapshotSignature !== signature) {
+    session.lastSnapshotSignature = signature;
     bridgeLog(
       `snapshot ready: ${pageState.controls.length} control(s), ${pageState.images.length} image(s)`,
-      active.page,
+      page,
     );
   }
 
@@ -419,7 +513,7 @@ async function buildState() {
     active: true,
     complete: false,
     phase: "ready",
-    expiresAt: active.expiresAt,
+    expiresAt: session.expiresAt,
     page: pageState,
   };
 }
@@ -514,9 +608,13 @@ async function initializeLoginBridge(session) {
     if (!session.forceLogin && await loginComplete(page)) {
       session.complete = true;
       session.phase = "complete";
+      session.launchToken = null;
+      clearSessionTimers(session);
       await savePortalSessionCookies(session.browser.context).catch(() => {});
-      await closeBrowser(session.browser);
+      const browser = session.browser;
       session.browser = null;
+      session.page = null;
+      await closeBrowser(browser);
       bridgeLog("saved ePortal session is already valid", page);
       return;
     }
@@ -551,10 +649,27 @@ async function initializeLoginBridge(session) {
       throw error;
     }
 
+    if (session.cancelled || active !== session) {
+      const browser = session.browser;
+      session.browser = null;
+      session.page = null;
+      await closeBrowser(browser);
+      return;
+    }
+
     session.phase = "ready";
     bridgeLog("login form bridge is ready", page);
   } catch (error) {
+    if (session.cancelled || active !== session) {
+      const browser = session.browser;
+      session.browser = null;
+      session.page = null;
+      await closeBrowser(browser);
+      return;
+    }
+
     session.launchToken = null;
+    clearSessionTimers(session);
     session.error = {
       message: error?.message || String(error),
       code: error?.code || "EPORTAL_LOGIN_BRIDGE_START_FAILED",
@@ -562,8 +677,10 @@ async function initializeLoginBridge(session) {
     session.phase = "error";
     bridgeLog(`startup failed: ${session.error.message}`, page);
 
-    await closeBrowser(session.browser);
+    const browser = session.browser;
     session.browser = null;
+    session.page = null;
+    await closeBrowser(browser);
   }
 }
 
@@ -575,7 +692,7 @@ async function prepareLoginBridge(session) {
 
     // The user may have cancelled or replaced the login while waiting for
     // Chromium. Never let a delayed startup revive an expired bridge.
-    if (active !== session || !session.launchToken) {
+    if (session.cancelled || active !== session || !session.launchToken) {
       await closeBrowser(browser);
       return;
     }
@@ -585,11 +702,13 @@ async function prepareLoginBridge(session) {
     bridgeLog("headless Chromium launched", browser.page);
     await initializeLoginBridge(session);
   } catch (error) {
-    if (active !== session) {
+    if (session.cancelled || active !== session) {
       await closeBrowser(browser);
       return;
     }
 
+    session.launchToken = null;
+    clearSessionTimers(session);
     session.error = {
       message: error?.code === "EPORTAL_PROFILE_BUSY"
         ? "Server ePortal is busy. Please wait for the current operation to finish, then try again."
@@ -600,24 +719,35 @@ async function prepareLoginBridge(session) {
     bridgeLog("startup failed: " + session.error.message, session.page);
     await closeBrowser(browser);
     session.browser = null;
+    session.page = null;
+  } finally {
+    session.prepareSettled = true;
   }
 }
 
-async function createLoginBridge({ ttlMinutes = 15, force = false } = {}) {
+async function createLoginBridge({
+  ttlMinutes = 15,
+  force = false,
+  attach = true,
+  idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+} = {}) {
   bridgeLog("start requested");
 
   if (
-    !force &&
+    attach !== false &&
     active &&
     !active.complete &&
     !active.error &&
     Date.parse(active.expiresAt) > Date.now() &&
-    active.launchToken
+    active.launchToken &&
+    (!force || active.forceLogin || active.phase === "ready")
   ) {
-    bridgeLog(`reusing active login bridge session (${active.phase})`);
+    touchSessionIdleTimer(active);
+    bridgeLog(`attaching to active login bridge session (${active.phase})`);
     return {
       active: true,
       complete: false,
+      attached: true,
       phase: active.phase,
       expiresAt: active.expiresAt,
       launchPath: `/server-login/#token=${encodeURIComponent(active.launchToken)}`,
@@ -632,6 +762,12 @@ async function createLoginBridge({ ttlMinutes = 15, force = false } = {}) {
   const expiresAt = new Date(
     Date.now() + Math.max(5, Number(ttlMinutes) || 15) * 60_000,
   );
+  const resolvedIdleMs =
+    idleTimeoutMs === null
+      ? 0
+      : Number.isFinite(Number(idleTimeoutMs))
+        ? Number(idleTimeoutMs)
+        : DEFAULT_IDLE_TIMEOUT_MS;
 
   const session = {
     browser: null,
@@ -640,6 +776,11 @@ async function createLoginBridge({ ttlMinutes = 15, force = false } = {}) {
     tokenHash: hash(token),
     expiresAt: expiresAt.toISOString(),
     timer: null,
+    idleTimer: null,
+    idleTimeoutMs: resolvedIdleMs,
+    preparePromise: null,
+    prepareSettled: false,
+    cancelled: false,
     phase: "waiting-profile",
     complete: false,
     forceLogin: force === true,
@@ -650,17 +791,22 @@ async function createLoginBridge({ ttlMinutes = 15, force = false } = {}) {
 
   active = session;
 
-  active.timer = setTimeout(() => {
+  session.timer = setTimeout(() => {
+    if (active !== session) return;
     bridgeLog("session expired");
-    void closeActive();
-  }, expiresAt.getTime() - Date.now());
-  active.timer.unref?.();
+    void closeActive().catch(() => {});
+  }, Math.max(0, expiresAt.getTime() - Date.now()));
+  session.timer.unref?.();
 
-  void prepareLoginBridge(session);
+  touchSessionIdleTimer(session);
+
+  session.preparePromise = prepareLoginBridge(session).catch(() => {});
+  void session.preparePromise;
 
   return {
     active: true,
     complete: false,
+    attached: false,
     phase: "waiting-profile",
     expiresAt: session.expiresAt,
     launchPath: `/server-login/#token=${encodeURIComponent(token)}`,
@@ -668,17 +814,27 @@ async function createLoginBridge({ ttlMinutes = 15, force = false } = {}) {
 }
 
 export async function startLoginBridge(options = {}) {
+  const wantsAttach = options?.attach !== false;
+  const wantsForce = options?.force === true;
+
   if (startInFlight) {
-    bridgeLog("joining in-flight start request");
-    return startInFlight;
+    if (wantsAttach && (!wantsForce || startInFlight.force)) {
+      bridgeLog("joining in-flight start request");
+      return startInFlight.promise;
+    }
+    await startInFlight.promise.catch(() => {});
   }
 
-  startInFlight = createLoginBridge(options);
+  const promise = createLoginBridge(options);
+  const entry = { attach: wantsAttach, force: wantsForce, promise };
+  startInFlight = entry;
 
   try {
-    return await startInFlight;
+    return await promise;
   } finally {
-    startInFlight = null;
+    if (startInFlight === entry) {
+      startInFlight = null;
+    }
   }
 }
 
@@ -689,12 +845,15 @@ export async function getLoginBridgeState(token) {
     throw error;
   }
 
-  if (!active.stateRequestLogged) {
-    active.stateRequestLogged = true;
+  const session = active;
+  touchSessionIdleTimer(session);
+
+  if (!session.stateRequestLogged) {
+    session.stateRequestLogged = true;
     bridgeLog("client state polling connected");
   }
 
-  return buildState();
+  return buildState(session);
 }
 
 export async function applyLoginBridgeAction(token, action = {}) {
@@ -704,10 +863,14 @@ export async function applyLoginBridgeAction(token, action = {}) {
     throw error;
   }
 
-  if (active.phase !== "ready") {
-    return buildState();
+  const session = active;
+  touchSessionIdleTimer(session);
+
+  if (session.phase !== "ready" || !session.page) {
+    return buildState(session);
   }
 
+  const page = session.page;
   const fields = action?.fields && typeof action.fields === "object"
     ? action.fields
     : {};
@@ -715,7 +878,7 @@ export async function applyLoginBridgeAction(token, action = {}) {
   for (const [key, value] of Object.entries(fields)) {
     if (!/^control-\d+$/.test(key)) continue;
 
-    const locator = active.page.locator(
+    const locator = page.locator(
       `[data-nutc-login-bridge-key="${key}"]`,
     );
 
@@ -744,7 +907,7 @@ export async function applyLoginBridgeAction(token, action = {}) {
   let loginSubmit = false;
 
   if (typeof action.activate === "string" && /^control-\d+$/.test(action.activate)) {
-    const locator = active.page.locator(
+    const locator = page.locator(
       `[data-nutc-login-bridge-key="${action.activate}"]`,
     );
 
@@ -766,39 +929,43 @@ export async function applyLoginBridgeAction(token, action = {}) {
 
       bridgeLog(
         loginSubmit ? "login submit activated" : "form action activated",
-        active.page,
+        page,
       );
 
       await locator.click({ timeout: 8_000 });
 
-      await active.page
+      await page
         .waitForLoadState("domcontentloaded", { timeout: 5_000 })
         .catch(() => {});
     }
   } else if (action.pressEnter === true) {
     loginSubmit = true;
-    bridgeLog("login form submitted with Enter", active.page);
-    await active.page.keyboard.press("Enter");
+    bridgeLog("login form submitted with Enter", page);
+    await page.keyboard.press("Enter");
   }
 
   if (loginSubmit) {
-    const complete = await waitForLoginCompletion(active.page);
+    const complete = await waitForLoginCompletion(page);
 
     if (complete) {
-      bridgeLog("login completion detected after submit", active.page);
+      bridgeLog("login completion detected after submit", page);
     } else {
       bridgeLog(
         "login submit settled without authenticated marker; returning current form",
-        active.page,
+        page,
       );
     }
   } else {
-    await active.page.waitForTimeout(450);
+    await page.waitForTimeout(450);
   }
 
-  await ensureAllowed(active.page);
+  if (session.cancelled || active !== session) {
+    return { active: false, complete: Boolean(session.complete) };
+  }
 
-  return buildState();
+  await ensureAllowed(page);
+
+  return buildState(session);
 }
 
 export async function getLoginBridgeImage(token, key) {
@@ -808,13 +975,22 @@ export async function getLoginBridgeImage(token, key) {
     throw error;
   }
 
+  const session = active;
+  touchSessionIdleTimer(session);
+
   if (!/^image-\d+$/.test(String(key || ""))) {
     const error = new Error("Unknown login bridge image.");
     error.code = "EPORTAL_LOGIN_BRIDGE_NOT_FOUND";
     throw error;
   }
 
-  const locator = active.page.locator(
+  if (session.phase !== "ready" || !session.page) {
+    const error = new Error("Login bridge image is no longer available.");
+    error.code = "EPORTAL_LOGIN_BRIDGE_NOT_FOUND";
+    throw error;
+  }
+
+  const locator = session.page.locator(
     `[data-nutc-login-bridge-image="${key}"]`,
   );
 
@@ -847,7 +1023,7 @@ export async function shutdownLoginBridge() {
 
 export function getLoginBridgeSummary() {
   return {
-    active: Boolean(active && !active.complete),
+    active: Boolean(active && !active.cancelled && !active.complete && !active.error),
     complete: Boolean(active?.complete),
     phase: active?.phase || "idle",
     expiresAt: active?.expiresAt || null,

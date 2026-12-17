@@ -856,10 +856,14 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
   // API
 
   class ApiError extends Error {
-    constructor(message, kind, status = 0) {
+    constructor(message, kind, status = 0, meta = {}) {
       super(message);
       this.kind = kind;
       this.status = status;
+      this.code = meta.code || "";
+      this.retryAfterMs = meta.retryAfterMs;
+      this.busyReason = meta.busyReason || "";
+      this.loginBridge = meta.loginBridge || null;
     }
   }
 
@@ -867,9 +871,24 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
   // sign-in has lapsed; that is the only sign-in the student has to redo.
   async function failure(res) {
     const data = await res.json().catch(() => ({}));
-    if (data.code === "EPORTAL_LOGIN_REQUIRED") return new ApiError("Portal 的 ePortal 登入已過期，重新登入後就能回到這裡。", "auth", res.status);
-    if (res.status === 401 || res.status === 403) return new ApiError("TronClass 拒絕了這次的登入，請稍後再試。", "http", res.status);
-    return new ApiError(data.error || `TronClass 回應錯誤（${res.status}），請稍後再試。`, "http", res.status);
+    if (data.code === "EPORTAL_LOGIN_REQUIRED") return new ApiError("Portal 的 ePortal 登入已過期，重新登入後就能回到這裡。", "auth", res.status, data);
+    const isBusy =
+      res.status === 409 ||
+      data.code === "EPORTAL_PROFILE_BUSY" ||
+      /currently in use/i.test(String(data.error || ""));
+    if (isBusy) {
+      const bridgeActive = Boolean(data.loginBridge?.active) || data.busyReason === "login-bridge";
+      return new ApiError(
+        bridgeActive
+          ? "目前有正在進行的 Server ePortal 登入工作階段，請前往繼續登入。"
+          : "Server ePortal 正在忙碌，請稍候自動重試。",
+        "busy",
+        res.status,
+        data,
+      );
+    }
+    if (res.status === 401 || res.status === 403) return new ApiError("TronClass 拒絕了這次的登入，請稍後再試。", "http", res.status, data);
+    return new ApiError(data.error || `TronClass 回應錯誤（${res.status}），請稍後再試。`, "http", res.status, data);
   }
 
   async function request(path, { method = "GET", body } = {}) {
@@ -2578,6 +2597,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
       } catch {}
     });
     cleanup = [];
+    clearBusyRetryTimer();
     closeDialog();
     menu.hidden = true;
     renderMenu();
@@ -2599,6 +2619,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
       const content = await views[route.name](route, token);
       // A view that hands the page back to TronClass returns nothing.
       if (token !== renderToken || content == null) return;
+      busyRetryCount = 0;
       main.replaceChildren(...[content].flat().filter(Boolean));
     } catch (error) {
       if (token !== renderToken) return;
@@ -2608,20 +2629,78 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     main.classList.add("enter");
   }
 
+  let busyRetryTimer = null;
+  let busyRetryCount = 0;
+  const MAX_BUSY_AUTO_RETRIES = 6;
+
+  function clearBusyRetryTimer() {
+    if (busyRetryTimer) {
+      clearTimeout(busyRetryTimer);
+      busyRetryTimer = null;
+    }
+  }
+
+  window.addEventListener("pagehide", clearBusyRetryTimer);
+
   function errorView(error) {
     const auth = error && error.kind === "auth";
+    const busy =
+      (error && (error.kind === "busy" || error.status === 409 || error.code === "EPORTAL_PROFILE_BUSY")) ||
+      /currently in use/i.test(String(error?.message || ""));
+    const bridgeActive =
+      busy && (Boolean(error?.loginBridge?.active) || error?.busyReason === "login-bridge");
+
+    if (busy && !bridgeActive && busyRetryCount < MAX_BUSY_AUTO_RETRIES) {
+      busyRetryCount += 1;
+      const delayMs = Math.min(5000, Math.max(3000, Number(error?.retryAfterMs) || 3500));
+      clearBusyRetryTimer();
+      busyRetryTimer = window.setTimeout(() => {
+        busyRetryTimer = null;
+        void render();
+      }, delayMs);
+    }
+
+    const title = auth
+      ? "需要重新登入"
+      : bridgeActive
+        ? "需要完成 ePortal 登入"
+        : busy
+          ? "Server ePortal 正在忙碌"
+          : "這頁沒有載入";
+
+    const message = bridgeActive
+      ? "目前有正在進行的 Server ePortal 登入工作階段，請前往繼續登入。"
+      : busy
+        ? "Server ePortal 正在忙碌，請稍候自動重試。"
+        : (error && error.message) || "發生未預期的錯誤，請再試一次。";
+
     return h(
       "div",
       { class: "error", role: "alert" },
       icon("alert"),
-      h("h1", null, auth ? "需要重新登入" : "這頁沒有載入"),
-      h("p", null, (error && error.message) || "發生未預期的錯誤，請再試一次。"),
+      h("h1", null, title),
+      h("p", null, message),
       h(
         "div",
         { class: "actions" },
         auth
           ? h("a", { class: "btn primary", href: "/server-login/?force=1&next=%2Ftronclass" }, "登入 Server ePortal")
-          : h("button", { class: "btn primary", type: "button", onclick: () => render() }, icon("refresh"), "重試"),
+          : bridgeActive
+            ? h("a", { class: "btn primary", href: "/server-login/?next=%2Ftronclass" }, "繼續登入 ePortal")
+            : h(
+                "button",
+                {
+                  class: "btn primary",
+                  type: "button",
+                  onclick: () => {
+                    clearBusyRetryTimer();
+                    busyRetryCount = 0;
+                    void render();
+                  },
+                },
+                icon("refresh"),
+                busy ? "立即重試" : "重試",
+              ),
         h("a", { class: "btn ghost", href: classicHref(), "data-classic": "" }, "在 TronClass 開啟"),
       ),
     );

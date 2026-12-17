@@ -67,7 +67,9 @@ import {
   isSsoLoginEndpoint,
   logoutServerPortalSession,
   looksSelfContainedGetHandoff,
+  shutdownPortalSessions,
   startPortalKeepalive,
+  stopPortalKeepalive,
 } from "./src/portal-session.js";
 import { applyTronclassLanding } from "./src/tronclass-handoff.js";
 
@@ -133,6 +135,31 @@ function sendError(res, status, message, code) {
     error: message,
     ...(code ? { code } : {}),
   });
+}
+
+function buildProfileBusyPayload(error, customMessage) {
+  const bridgeSummary = getLoginBridgeSummary();
+  const isLoginBridge =
+    bridgeSummary.active ||
+    error?.owner === "login-bridge" ||
+    error?.busyReason === "login-bridge";
+  const busyReason = isLoginBridge ? "login-bridge" : "operation";
+  const message =
+    customMessage ||
+    (isLoginBridge
+      ? "伺服器 ePortal 正在進行登入作業，請完成或關閉登入頁後再試。"
+      : "伺服器 ePortal 目前正在執行其他作業，請稍候再試。");
+  return {
+    error: message,
+    code: "EPORTAL_PROFILE_BUSY",
+    retryAfterMs: 3000,
+    busyReason,
+    loginBridge: bridgeSummary,
+  };
+}
+
+function sendProfileBusyError(res, error, customMessage) {
+  sendJson(res, 409, buildProfileBusyPayload(error, customMessage));
 }
 
 function sendPng(res, body) {
@@ -366,7 +393,7 @@ function handleBridgeError(res, error) {
   }
 
   if (error?.code === "EPORTAL_PROFILE_BUSY") {
-    sendError(res, 409, error.message, error.code);
+    sendProfileBusyError(res, error);
     return true;
   }
 
@@ -379,6 +406,10 @@ function handleBridgeError(res, error) {
   // The original details stay server-side (see [login-bridge] startup logs).
   console.error("[login-bridge] API request failed:", error?.code || "UNCLASSIFIED", error?.name || "Error");
   const diagnostic = describeLoginBridgeError(error);
+  if (diagnostic.code === "EPORTAL_PROFILE_BUSY") {
+    sendProfileBusyError(res, error, diagnostic.message);
+    return true;
+  }
   sendError(res, diagnostic.status, diagnostic.message, diagnostic.code);
   return true;
 }
@@ -548,15 +579,27 @@ function startModuleLaunchJob(moduleId, { target = "" } = {}) {
     } catch (error) {
       if (!launchJobs.has(id)) return;
       job.state = "error";
-      job.error = {
-        message: error?.message || "Module launch failed.",
-        code: error?.code || "MODULE_LAUNCH_FAILED",
-      };
-      updateLaunchJob(
-        job,
-        "error",
-        error?.message || "Module launch failed.",
-      );
+      if (error?.code === "EPORTAL_PROFILE_BUSY") {
+        const busyPayload = buildProfileBusyPayload(error);
+        job.error = {
+          message: busyPayload.error,
+          code: busyPayload.code,
+          retryAfterMs: busyPayload.retryAfterMs,
+          busyReason: busyPayload.busyReason,
+          loginBridge: busyPayload.loginBridge,
+        };
+        updateLaunchJob(job, "error", busyPayload.error);
+      } else {
+        job.error = {
+          message: error?.message || "Module launch failed.",
+          code: error?.code || "MODULE_LAUNCH_FAILED",
+        };
+        updateLaunchJob(
+          job,
+          "error",
+          error?.message || "Module launch failed.",
+        );
+      }
     }
   })();
 
@@ -583,7 +626,9 @@ async function finalizeUpdateOperation(operation, result) {
   operation.updatedAt = new Date().toISOString();
   operation.result = result;
 
+  stopPortalKeepalive();
   await shutdownLoginBridge();
+  await shutdownPortalSessions();
   clearActivityRelaySessions();
   clearClassScheduleCache();
   clearAbsenceListCache();
@@ -970,7 +1015,9 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      stopPortalKeepalive();
       await shutdownLoginBridge();
+      await shutdownPortalSessions();
       clearActivityRelaySessions();
       clearClassScheduleCache();
       clearAbsenceListCache();
@@ -1015,13 +1062,13 @@ const server = http.createServer(async (req, res) => {
         );
         sendJson(res, 200, { ...schedule, calendar });
       } catch (error) {
+        if (error?.code === "EPORTAL_PROFILE_BUSY") {
+          sendProfileBusyError(res, error);
+          return;
+        }
         const status =
           error?.statusCode ||
-          (error?.code === "EPORTAL_PROFILE_BUSY"
-            ? 409
-            : error?.code === "EPORTAL_LOGIN_REQUIRED"
-              ? 401
-              : 502);
+          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
 
         sendError(
           res,
@@ -1040,13 +1087,13 @@ const server = http.createServer(async (req, res) => {
         );
         sendJson(res, 200, await getAbsenceList({ force }));
       } catch (error) {
+        if (error?.code === "EPORTAL_PROFILE_BUSY") {
+          sendProfileBusyError(res, error);
+          return;
+        }
         const status =
           error?.statusCode ||
-          (error?.code === "EPORTAL_PROFILE_BUSY"
-            ? 409
-            : error?.code === "EPORTAL_LOGIN_REQUIRED"
-              ? 401
-              : 502);
+          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
 
         sendError(
           res,
@@ -1065,13 +1112,13 @@ const server = http.createServer(async (req, res) => {
         );
         sendJson(res, 200, await getAisOverview({ force }));
       } catch (error) {
+        if (error?.code === "EPORTAL_PROFILE_BUSY") {
+          sendProfileBusyError(res, error);
+          return;
+        }
         const status =
           error?.statusCode ||
-          (error?.code === "EPORTAL_PROFILE_BUSY"
-            ? 409
-            : error?.code === "EPORTAL_LOGIN_REQUIRED"
-              ? 401
-              : 502);
+          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
         sendError(
           res,
           status,
@@ -1102,13 +1149,13 @@ const server = http.createServer(async (req, res) => {
           }),
         );
       } catch (error) {
+        if (error?.code === "EPORTAL_PROFILE_BUSY") {
+          sendProfileBusyError(res, error);
+          return;
+        }
         const status =
           error?.statusCode ||
-          (error?.code === "EPORTAL_PROFILE_BUSY"
-            ? 409
-            : error?.code === "EPORTAL_LOGIN_REQUIRED"
-              ? 401
-              : 502);
+          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
         sendError(
           res,
           status,
@@ -1130,13 +1177,13 @@ const server = http.createServer(async (req, res) => {
         );
         sendJson(res, 200, await getAisAnnouncements({ page, force }));
       } catch (error) {
+        if (error?.code === "EPORTAL_PROFILE_BUSY") {
+          sendProfileBusyError(res, error);
+          return;
+        }
         const status =
           error?.statusCode ||
-          (error?.code === "EPORTAL_PROFILE_BUSY"
-            ? 409
-            : error?.code === "EPORTAL_LOGIN_REQUIRED"
-              ? 401
-              : 502);
+          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
         sendError(
           res,
           status,
@@ -1161,13 +1208,13 @@ const server = http.createServer(async (req, res) => {
           await getAisAnnouncement(Number(aisAnnouncementMatch[1]), { force }),
         );
       } catch (error) {
+        if (error?.code === "EPORTAL_PROFILE_BUSY") {
+          sendProfileBusyError(res, error);
+          return;
+        }
         const status =
           error?.statusCode ||
-          (error?.code === "EPORTAL_PROFILE_BUSY"
-            ? 409
-            : error?.code === "EPORTAL_LOGIN_REQUIRED"
-              ? 401
-              : 502);
+          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
         sendError(
           res,
           status,
@@ -1202,12 +1249,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, result);
       } catch (error) {
         if (error?.code === "EPORTAL_PROFILE_BUSY") {
-          sendError(
-            res,
-            409,
-            "Server ePortal is busy. Try again after the current operation finishes.",
-            error.code,
-          );
+          sendProfileBusyError(res, error);
           return;
         }
 
@@ -1228,17 +1270,21 @@ const server = http.createServer(async (req, res) => {
           sendError(res, 400, "force must be a boolean.");
           return;
         }
-        clearClassScheduleCache();
-        clearAbsenceListCache();
-        clearAisPortalCache();
-        sendJson(
-          res,
-          200,
-          await startLoginBridge({
-            ttlMinutes: loginBridgeTtlMinutes,
-            force: body.force === true,
-          }),
-        );
+        if (body.attach !== undefined && typeof body.attach !== "boolean") {
+          sendError(res, 400, "attach must be a boolean.");
+          return;
+        }
+        const started = await startLoginBridge({
+          ttlMinutes: loginBridgeTtlMinutes,
+          force: body.force === true,
+          attach: body?.attach !== false,
+        });
+        if (started?.attached !== true) {
+          clearClassScheduleCache();
+          clearAbsenceListCache();
+          clearAisPortalCache();
+        }
+        sendJson(res, 200, started);
       } catch (error) {
         if (handleBridgeError(res, error)) return;
         throw error;
@@ -1249,7 +1295,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/login-bridge/state") {
       try {
         const state = await getLoginBridgeState(bearerToken(req));
-        if (state?.status === "authenticated") {
+        if (state?.complete === true) {
           void warmLibraryWorkspace({ bootstrapFromPortal: true }).catch(() => {});
         }
         sendJson(res, 200, state);
@@ -1264,7 +1310,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = await readJsonBody(req, 32 * 1024);
         const result = await applyLoginBridgeAction(bearerToken(req), body);
-        if (result?.status === "authenticated") {
+        if (result?.complete === true) {
           void warmLibraryWorkspace({ bootstrapFromPortal: true }).catch(() => {});
         }
         sendJson(res, 200, result);
@@ -1617,6 +1663,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (job.state === "error") {
+        if (job.error?.code === "EPORTAL_PROFILE_BUSY") {
+          sendProfileBusyError(res, job.error, job.error.message);
+          return;
+        }
         sendError(
           res,
           502,
@@ -1769,4 +1819,39 @@ server.listen(port, host, () => {
       : "ePortal keepalive: disabled.",
   );
   void warmLibraryCatalog().then(() => warmLibraryWorkspace()).catch(() => {});
+});
+
+let shuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] received ${signal}, shutting down cleanly...`);
+
+  stopPortalKeepalive();
+
+  const forceExitTimer = setTimeout(() => {
+    process.exit(0);
+  }, 8_000);
+  forceExitTimer.unref?.();
+
+  try {
+    await Promise.allSettled([
+      shutdownLoginBridge(),
+      shutdownPortalSessions(),
+    ]);
+  } finally {
+    server.close(() => {
+      clearTimeout(forceExitTimer);
+      process.exit(0);
+    });
+    server.closeIdleConnections?.();
+  }
+}
+
+process.on("SIGTERM", () => {
+  void gracefulShutdown("SIGTERM").catch(() => process.exit(1));
+});
+
+process.on("SIGINT", () => {
+  void gracefulShutdown("SIGINT").catch(() => process.exit(1));
 });

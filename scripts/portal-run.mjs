@@ -1,9 +1,27 @@
 #!/usr/bin/env node
 
 import process from "node:process";
-import { openAisWithServerSession } from "../src/portal-session.js";
+import {
+  openAisWithServerSession,
+  shutdownPortalSessions,
+} from "../src/portal-session.js";
 
 let session;
+let exiting = false;
+
+function handleSignal(signal, exitCode) {
+  if (exiting) return;
+  exiting = true;
+  const closeTask = session?.context
+    ? session.context.close().catch(() => {})
+    : Promise.resolve();
+  void Promise.allSettled([closeTask, shutdownPortalSessions()]).finally(() => {
+    process.exit(exitCode);
+  });
+}
+
+process.on("SIGINT", () => handleSignal("SIGINT", 130));
+process.on("SIGTERM", () => handleSignal("SIGTERM", 143));
 
 try {
   session = await openAisWithServerSession({ headless: true });

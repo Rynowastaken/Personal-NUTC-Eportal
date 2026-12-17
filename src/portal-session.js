@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -29,95 +31,408 @@ export const STUDENT_BUTTON_SELECTOR = 'button[onclick*="NUTC_6401"]';
 const EPORTAL_OAKLOUDS_MAX_ATTEMPTS = 5;
 
 let profileQueue = Promise.resolve();
+let activeProfileLock = null;
+const activeContexts = new Set();
+const activeProfileReleases = new Set();
 let keepaliveTimer = null;
 let keepaliveInitialTimer = null;
 let keepaliveRetryTimer = null;
 
-function isProcessAlive(pid) {
+export function getProfileLockState() {
+  if (!activeProfileLock) {
+    return {
+      locked: false,
+      owner: null,
+      acquiredAt: null,
+      token: null,
+    };
+  }
+  return {
+    locked: true,
+    owner: activeProfileLock.owner,
+    acquiredAt: activeProfileLock.acquiredAt,
+    token: activeProfileLock.token,
+  };
+}
+
+async function readBootId(fsApi = fs, platform = process.platform) {
+  if (platform !== "linux") return null;
+  try {
+    const raw = await fsApi.readFile("/proc/sys/kernel/random/boot_id", "utf8");
+    const trimmed = String(raw || "").trim();
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+async function readProcStat(pid, fsApi = fs, platform = process.platform) {
+  if (platform !== "linux") return null;
+  try {
+    const raw = await fsApi.readFile(`/proc/${pid}/stat`, "utf8");
+    const rparen = String(raw).lastIndexOf(")");
+    if (rparen < 0) return null;
+    const fields = String(raw)
+      .slice(rparen + 2)
+      .trim()
+      .split(/\s+/);
+    // Field 3 (state) is index 0; field 22 (starttime) is index 19.
+    return {
+      state: fields[0] || null,
+      startTime: fields[19] || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readProcCmdline(pid, fsApi = fs, platform = process.platform) {
+  if (platform !== "linux") return null;
+  try {
+    const raw = await fsApi.readFile(`/proc/${pid}/cmdline`, "utf8");
+    const text = String(raw || "")
+      .replace(/\0+/g, " ")
+      .trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function isLockOwnerAlive(state, deps = {}) {
+  const fsApi = deps.fs || fs;
+  const platform = deps.platform || process.platform;
+  const hostname = deps.hostname ?? os.hostname();
+  const kill = deps.kill || ((pid, signal) => process.kill(pid, signal));
+  const readBootIdFn =
+    deps.readBootId || (() => readBootId(fsApi, platform));
+  const readProcStatFn =
+    deps.readProcStat || ((pid) => readProcStat(pid, fsApi, platform));
+  const readProcCmdlineFn =
+    deps.readProcCmdline || ((pid) => readProcCmdline(pid, fsApi, platform));
+
+  if (!state || typeof state !== "object") return false;
+
+  const pid = Number(state.pid);
   if (!Number.isInteger(pid) || pid <= 0) return false;
 
-  try {
-    process.kill(pid, 0);
+  // Different host cannot be verified safely; treat as alive/unknown so we never delete it.
+  if (
+    typeof state.hostname === "string" &&
+    state.hostname &&
+    state.hostname !== hostname
+  ) {
     return true;
-  } catch {
-    return false;
   }
-}
 
-async function acquireProfileFileLock({ timeoutMs = 120_000 } = {}) {
-  await fs.mkdir(path.dirname(EPORTAL_PROFILE_LOCK_FILE), {
-    recursive: true,
-    mode: 0o700,
-  });
-
-  const deadline = Date.now() + timeoutMs;
-
-  while (true) {
-    try {
-      const handle = await fs.open(EPORTAL_PROFILE_LOCK_FILE, "wx", 0o600);
-      await handle.writeFile(
-        JSON.stringify({
-          pid: process.pid,
-          acquiredAt: new Date().toISOString(),
-        }),
-      );
-      await handle.close();
-
-      let released = false;
-      return async () => {
-        if (released) return;
-        released = true;
-
-        try {
-          const raw = await fs.readFile(EPORTAL_PROFILE_LOCK_FILE, "utf8");
-          const state = JSON.parse(raw);
-          if (state?.pid !== process.pid) return;
-        } catch (error) {
-          if (error?.code === "ENOENT") return;
-        }
-
-        await fs.unlink(EPORTAL_PROFILE_LOCK_FILE).catch(() => {});
-      };
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-
-      let stale = false;
-
-      try {
-        const raw = await fs.readFile(EPORTAL_PROFILE_LOCK_FILE, "utf8");
-        const state = JSON.parse(raw);
-        stale = !isProcessAlive(Number(state?.pid));
-      } catch {
-        stale = true;
-      }
-
-      if (stale) {
-        await fs.unlink(EPORTAL_PROFILE_LOCK_FILE).catch(() => {});
-        continue;
-      }
-
-      if (Date.now() >= deadline) {
-        const busy = new Error(
-          "The persistent ePortal browser profile is currently in use.",
-        );
-        busy.code = "EPORTAL_PROFILE_BUSY";
-        throw busy;
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 250));
+  // Different Linux boot_id (both non-empty) confirms a VM/host reboot -> stale.
+  if (typeof state.bootId === "string" && state.bootId) {
+    const currentBootId = await readBootIdFn();
+    if (currentBootId && currentBootId !== state.bootId) {
+      return false;
     }
   }
+
+  try {
+    kill(pid, 0);
+  } catch (error) {
+    if (error?.code === "ESRCH") return false;
+    // EPERM (another user owns PID) or unknown error: assume alive and never delete.
+    return true;
+  }
+
+  if (platform === "linux") {
+    const stat = await readProcStatFn(pid);
+    if (stat) {
+      if (stat.state === "Z") return false;
+      if (
+        state.procStartTime != null &&
+        String(state.procStartTime) !== "" &&
+        stat.startTime &&
+        String(stat.startTime) !== String(state.procStartTime)
+      ) {
+        return false;
+      }
+    }
+
+    const cmdline = await readProcCmdlineFn(pid);
+    if (cmdline) {
+      const lower = cmdline.toLowerCase();
+      if (!/(?:^|[\s/\\])node(?:js)?(?:\.exe)?(?:\s|$)/.test(lower)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
-function profileBusyError() {
+export async function cleanupStaleChromiumSingletonLocks(
+  profileDir = EPORTAL_PROFILE_DIR,
+  deps = {},
+) {
+  const fsApi = deps.fs || fs;
+  const platform = deps.platform || process.platform;
+  const hostname = deps.hostname ?? os.hostname();
+  const kill = deps.kill || ((pid, signal) => process.kill(pid, signal));
+  const readProcStatFn =
+    deps.readProcStat || ((pid) => readProcStat(pid, fsApi, platform));
+  const readProcCmdlineFn =
+    deps.readProcCmdline || ((pid) => readProcCmdline(pid, fsApi, platform));
+
+  const lockPath = path.join(profileDir, "SingletonLock");
+  let linkTarget;
+  try {
+    linkTarget = await fsApi.readlink(lockPath);
+  } catch {
+    return { cleaned: false, reason: "absent" };
+  }
+
+  const lastDash = String(linkTarget).lastIndexOf("-");
+  if (lastDash <= 0) {
+    return { cleaned: false, reason: "unrecognized-target" };
+  }
+
+  const lockHost = linkTarget.slice(0, lastDash);
+  const pid = Number(linkTarget.slice(lastDash + 1));
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return { cleaned: false, reason: "invalid-pid" };
+  }
+
+  if (lockHost !== hostname) {
+    return { cleaned: false, reason: "different-hostname" };
+  }
+
+  let stale = false;
+  let reason = "alive";
+
+  try {
+    kill(pid, 0);
+  } catch (error) {
+    if (error?.code === "ESRCH") {
+      stale = true;
+      reason = "process-not-found";
+    } else if (error?.code === "EPERM") {
+      return { cleaned: false, reason: "eperm" };
+    } else {
+      return { cleaned: false, reason: "kill-error" };
+    }
+  }
+
+  if (!stale && platform === "linux") {
+    const stat = await readProcStatFn(pid);
+    if (stat?.state === "Z") {
+      stale = true;
+      reason = "zombie";
+    } else {
+      const cmdline = await readProcCmdlineFn(pid);
+      if (cmdline && !/chrom|headless_shell/i.test(cmdline)) {
+        stale = true;
+        reason = "pid-reused-non-chromium";
+      }
+    }
+  }
+
+  if (!stale) {
+    return { cleaned: false, reason: "alive" };
+  }
+
+  try {
+    const currentTarget = await fsApi.readlink(lockPath);
+    if (currentTarget !== linkTarget) {
+      return { cleaned: false, reason: "changed" };
+    }
+  } catch {
+    return { cleaned: false, reason: "absent" };
+  }
+
+  for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) {
+    await fsApi.unlink(path.join(profileDir, name)).catch(() => {});
+  }
+  console.log(
+    `[portal-session] cleaned stale Chromium singleton locks (${reason}, pid=${pid})`,
+  );
+  return { cleaned: true, reason, pid };
+}
+
+function profileBusyError(owner = activeProfileLock?.owner || null) {
+  const resolvedOwner = owner || activeProfileLock?.owner || null;
   const error = new Error(
     "The persistent ePortal browser profile is currently in use.",
   );
   error.code = "EPORTAL_PROFILE_BUSY";
+  error.owner = resolvedOwner;
+  error.busyReason =
+    resolvedOwner === "login-bridge" ? "login-bridge" : "operation";
   return error;
 }
 
-async function acquireProfileAccess(options = {}) {
+export async function acquireProfileFileLock({
+  timeoutMs = 120_000,
+  owner = "unknown",
+  token = crypto.randomBytes(16).toString("hex"),
+  acquiredAt = new Date().toISOString(),
+  lockFile = EPORTAL_PROFILE_LOCK_FILE,
+  deps = {},
+} = {}) {
+  const fsApi = deps.fs || fs;
+  const platform = deps.platform || process.platform;
+  const hostname = deps.hostname ?? os.hostname();
+
+  await fsApi.mkdir(path.dirname(lockFile), {
+    recursive: true,
+    mode: 0o700,
+  });
+
+  const bootId = await (deps.readBootId
+    ? deps.readBootId()
+    : readBootId(fsApi, platform));
+  const selfStat = await (deps.readProcStat
+    ? deps.readProcStat(process.pid)
+    : readProcStat(process.pid, fsApi, platform));
+  const payload = JSON.stringify({
+    token,
+    pid: process.pid,
+    hostname,
+    bootId,
+    procStartTime: selfStat?.startTime || null,
+    owner,
+    acquiredAt,
+  });
+
+  const tmpFile = `${lockFile}.${process.pid}.${token}.tmp`;
+  const deadline = Date.now() + timeoutMs;
+
+  try {
+    const tmpHandle = await fsApi.open(tmpFile, "wx", 0o600);
+    try {
+      await tmpHandle.writeFile(payload, "utf8");
+    } finally {
+      await tmpHandle.close();
+    }
+
+    while (true) {
+      let linked = false;
+      try {
+        await fsApi.link(tmpFile, lockFile);
+        linked = true;
+      } catch (error) {
+        if (
+          error?.code === "EXDEV" ||
+          error?.code === "EPERM" ||
+          error?.code === "ENOTSUP" ||
+          error?.code === "EOPNOTSUPP"
+        ) {
+          try {
+            const handle = await fsApi.open(lockFile, "wx", 0o600);
+            let wrote = false;
+            try {
+              await handle.writeFile(payload, "utf8");
+              wrote = true;
+            } finally {
+              await handle.close();
+              if (!wrote) {
+                await fsApi.unlink(lockFile).catch(() => {});
+              }
+            }
+            linked = true;
+          } catch (wxError) {
+            if (wxError?.code !== "EEXIST") throw wxError;
+          }
+        } else if (error?.code !== "EEXIST") {
+          throw error;
+        }
+      }
+
+      if (linked) {
+        let released = false;
+        return async () => {
+          if (released) return;
+          released = true;
+
+          try {
+            const raw = await fsApi.readFile(lockFile, "utf8");
+            const state = JSON.parse(raw);
+            if (state?.token !== token) return;
+          } catch {
+            // Never unlink on ENOENT, read error, or JSON parse error.
+            return;
+          }
+
+          await fsApi.unlink(lockFile).catch(() => {});
+        };
+      }
+
+      // EEXIST: inspect current holder safely without risking deletion of a live owner.
+      let holderOwner = null;
+      let stale = false;
+      let rawBefore = null;
+      let stateBefore = null;
+
+      try {
+        rawBefore = await fsApi.readFile(lockFile, "utf8");
+        stateBefore = JSON.parse(rawBefore);
+        holderOwner =
+          typeof stateBefore?.owner === "string" ? stateBefore.owner : null;
+        stale = !(await isLockOwnerAlive(stateBefore, deps));
+      } catch (readError) {
+        if (readError?.code === "ENOENT") {
+          continue;
+        }
+        // Only treat unreadable/corrupt JSON as stale if the file is older than 5s
+        // so we never clobber a concurrent legacy writer.
+        try {
+          const st = await fsApi.stat(lockFile);
+          if (Date.now() - st.mtimeMs > 5_000) {
+            stale = true;
+          }
+        } catch {
+          continue;
+        }
+      }
+
+      if (stale) {
+        // Re-verify lock content/token right before unlinking so we never unlink a new holder.
+        let stillMatches = false;
+        try {
+          const rawCheck = await fsApi.readFile(lockFile, "utf8");
+          if (rawBefore === null) {
+            stillMatches = rawCheck === "";
+          } else if (stateBefore?.token) {
+            const stateCheck = JSON.parse(rawCheck);
+            stillMatches = stateCheck?.token === stateBefore.token;
+          } else {
+            stillMatches = rawCheck === rawBefore;
+          }
+        } catch (checkError) {
+          if (checkError?.code === "ENOENT") continue;
+          stillMatches = false;
+        }
+
+        if (stillMatches) {
+          await fsApi.unlink(lockFile).catch(() => {});
+        }
+        continue;
+      }
+
+      if (Date.now() >= deadline) {
+        throw profileBusyError(holderOwner || "external");
+      }
+
+      await new Promise((resolve) =>
+        setTimeout(resolve, Math.min(250, Math.max(10, deadline - Date.now()))),
+      );
+    }
+  } finally {
+    await fsApi.unlink(tmpFile).catch(() => {});
+  }
+}
+
+export async function acquireProfileAccess(options = {}) {
+  const owner =
+    typeof options.owner === "string" && options.owner.trim()
+      ? options.owner.trim()
+      : "unknown";
   const previous = profileQueue;
   let releaseQueue;
 
@@ -143,36 +458,53 @@ async function acquireProfileAccess(options = {}) {
       await previous;
     }
   } catch (error) {
-    releaseQueue();
+    // Forward previous completion instead of releasing early so the active
+    // holder's mutual exclusion is never broken by a timed-out waiter.
+    previous.then(releaseQueue, releaseQueue);
     throw error;
   } finally {
     if (queueTimer) clearTimeout(queueTimer);
   }
 
+  const token = crypto.randomBytes(16).toString("hex");
+  const acquiredAt = new Date().toISOString();
   let releaseFile;
   try {
     const remaining = bounded ? timeoutMs - (Date.now() - started) : null;
     if (bounded && remaining <= 0) throw profileBusyError();
-    releaseFile = await acquireProfileFileLock(
-      bounded ? { ...options, timeoutMs: remaining } : options,
-    );
+    releaseFile = await acquireProfileFileLock({
+      ...options,
+      owner,
+      token,
+      acquiredAt,
+      ...(bounded ? { timeoutMs: remaining } : {}),
+    });
   } catch (error) {
     releaseQueue();
     throw error;
   }
 
+  activeProfileLock = { owner, acquiredAt, token };
+
   let released = false;
-  return async () => {
+  const release = async () => {
     if (released) return;
     released = true;
+    activeProfileReleases.delete(release);
 
     try {
       await releaseFile();
     } finally {
+      if (activeProfileLock?.token === token) {
+        activeProfileLock = null;
+      }
       releaseQueue();
     }
   };
+  activeProfileReleases.add(release);
+  return release;
 }
+
 let keepaliveState = {
   enabled: false,
   intervalMinutes: null,
@@ -180,9 +512,10 @@ let keepaliveState = {
   lastSuccessAt: null,
   lastStatus: "idle",
   lastError: null,
+  lastSkippedReason: null,
 };
 
-async function withProfileLock(task, options = {}) {
+export async function withProfileLock(task, options = {}) {
   const release = await acquireProfileAccess(options);
 
   try {
@@ -190,6 +523,75 @@ async function withProfileLock(task, options = {}) {
   } finally {
     await release();
   }
+}
+
+async function closeContextSafely(
+  context,
+  { timeoutMs = 5_000, killWaitMs = 1_000 } = {},
+) {
+  if (!context) return;
+
+  const closePromise = Promise.resolve()
+    .then(() => context.close())
+    .catch(() => {});
+  let timedOut = false;
+  let timer;
+
+  try {
+    await Promise.race([
+      closePromise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve();
+        }, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!timedOut) return;
+
+  let proc = null;
+  try {
+    proc = context.browser?.()?.process?.() || null;
+    proc?.kill?.("SIGKILL");
+  } catch {
+    // Best-effort force kill on hung Chromium process.
+  }
+
+  // Wait briefly for the killed Chromium process to exit so SingletonLock / FDs
+  // are released before releasing the profile lock.
+  let exitTimer;
+  try {
+    const waiters = [closePromise];
+    if (proc && proc.exitCode === null && proc.signalCode === null && typeof proc.once === "function") {
+      waiters.push(new Promise((resolve) => proc.once("exit", resolve)));
+    }
+    await Promise.race([
+      ...waiters,
+      new Promise((resolve) => {
+        exitTimer = setTimeout(resolve, killWaitMs);
+        exitTimer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(exitTimer);
+  }
+}
+
+export async function shutdownPortalSessions() {
+  const contexts = [...activeContexts];
+  activeContexts.clear();
+
+  await Promise.allSettled(
+    contexts.map((context) => closeContextSafely(context)),
+  );
+
+  const releases = [...activeProfileReleases];
+  await Promise.allSettled(releases.map((rel) => rel()));
 }
 
 function safeUrlLabel(raw) {
@@ -890,11 +1292,17 @@ export async function openServerPortalSession({
   restoreSessionCookies = true,
 } = {}) {
   await fs.mkdir(EPORTAL_PROFILE_DIR, { recursive: true, mode: 0o700 });
+  await cleanupStaleChromiumSingletonLocks(EPORTAL_PROFILE_DIR).catch(() => {});
 
   const context = await chromium.launchPersistentContext(EPORTAL_PROFILE_DIR, {
     headless,
     viewport,
     timeout: launchTimeout,
+  });
+
+  activeContexts.add(context);
+  context.once?.("close", () => {
+    activeContexts.delete(context);
   });
 
   if (restoreSessionCookies) {
@@ -938,7 +1346,7 @@ export async function loginServerPortal({
         await context.close();
       }
     },
-    { timeoutMs: 10_000 },
+    { timeoutMs: 10_000, owner: "cli-login" },
   );
 }
 
@@ -1159,15 +1567,32 @@ async function inspectServerPortalSession({ timeout = 30_000 } = {}) {
 }
 
 export async function checkServerPortalStatus(options = {}) {
+  const lockState = getProfileLockState();
+  if (lockState.locked) {
+    const owner = lockState.owner;
+    return {
+      status: "busy",
+      reason: owner === "login-bridge" ? "login-in-progress" : "profile-busy",
+      busyOwner: owner,
+      configured: true,
+      valid: false,
+      needsLogin: false,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
   try {
     return await withProfileLock(
       () => inspectServerPortalSession(options),
-      { timeoutMs: 2_000 },
+      { timeoutMs: 2_000, owner: options.owner || "status" },
     );
   } catch (error) {
     if (error?.code === "EPORTAL_PROFILE_BUSY") {
+      const owner = error.owner || getProfileLockState().owner || null;
       return {
         status: "busy",
+        reason: owner === "login-bridge" ? "login-in-progress" : "profile-busy",
+        busyOwner: owner,
         configured: await profileExists(),
         valid: false,
         needsLogin: false,
@@ -1244,7 +1669,7 @@ export async function logoutServerPortalSession() {
         if (context) await context.close().catch(() => {});
       }
     },
-    { timeoutMs: 5_000 },
+    { timeoutMs: 5_000, owner: "logout" },
   );
 }
 
@@ -1287,13 +1712,23 @@ export function startPortalKeepalive({
     lastSuccessAt: null,
     lastStatus: minutes > 0 ? "scheduled" : "disabled",
     lastError: null,
+    lastSkippedReason: null,
   };
 
   if (minutes <= 0) {
     return getPortalKeepaliveState();
   }
 
+  let inFlight = false;
+
   const run = async () => {
+    if (inFlight) return;
+    if (getProfileLockState().owner === "login-bridge") {
+      keepaliveState.lastSkippedReason = "login-in-progress";
+      return;
+    }
+
+    inFlight = true;
     if (keepaliveRetryTimer) {
       clearTimeout(keepaliveRetryTimer);
       keepaliveRetryTimer = null;
@@ -1303,7 +1738,14 @@ export function startPortalKeepalive({
     const previousStatus = keepaliveState.lastStatus;
     let shouldRetry = false;
     try {
-      const status = await checkStatus({ timeout: 30_000 });
+      keepaliveState.lastSkippedReason = null;
+      const status = await checkStatus({ timeout: 30_000, owner: "keepalive" });
+
+      if (status?.status === "busy" && status?.reason === "login-in-progress") {
+        keepaliveState.lastSkippedReason = "login-in-progress";
+        return;
+      }
+
       keepaliveState.lastStatus = status.status;
       keepaliveState.lastError = status.error || null;
 
@@ -1330,6 +1772,8 @@ export function startPortalKeepalive({
           `[portal-session] keepalive status: ${previousStatus} -> error (${error?.code || error?.name || "error"})`,
         );
       }
+    } finally {
+      inFlight = false;
     }
 
     if (shouldRetry && keepaliveState.enabled && !keepaliveRetryTimer) {
@@ -2613,11 +3057,11 @@ export async function createModuleHandoff(
     } finally {
       if (context) await context.close().catch(() => {});
     }
-  }, { timeoutMs: 5_000 });
+  }, { timeoutMs: 5_000, owner: "handoff" });
 }
 
 export async function openLoginBridgeSession({ timeoutMs = 5_000 } = {}) {
-  const release = await acquireProfileAccess({ timeoutMs });
+  const release = await acquireProfileAccess({ timeoutMs, owner: "login-bridge" });
   let context;
 
   try {
@@ -2638,7 +3082,7 @@ export async function openLoginBridgeSession({ timeoutMs = 5_000 } = {}) {
         closed = true;
 
         try {
-          await context.close();
+          await closeContextSafely(context);
         } finally {
           await release();
         }
@@ -2720,7 +3164,7 @@ export async function openAisWithServerSession({
   headless = true,
   timeoutMs = 30_000,
 } = {}) {
-  const release = await acquireProfileAccess({ timeoutMs });
+  const release = await acquireProfileAccess({ timeoutMs, owner: "ais" });
   let context;
   let aisAuth;
 

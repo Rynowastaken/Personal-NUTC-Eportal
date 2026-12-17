@@ -2,7 +2,21 @@
 // Never echo raw Playwright errors: they can include local paths or browser data.
 export function describeLoginBridgeError(error) {
   const message = String(error?.message || "");
+  if (error?.code === "EPORTAL_PROFILE_BUSY") {
+    return {
+      status: 409,
+      code: "EPORTAL_PROFILE_BUSY",
+      message: "伺服器 ePortal 設定檔正被其他操作使用中，請稍候再試。",
+    };
+  }
   if (error?.code === "EPORTAL_LOGIN_BRIDGE_START_FAILED") {
+    if (/ProcessSingleton|SingletonLock|profile appears to be in use/i.test(message)) {
+      return {
+        status: 409,
+        code: "EPORTAL_PROFILE_BUSY",
+        message: "伺服器 ePortal 設定檔正被其他瀏覽器程序使用中，請稍候再試。",
+      };
+    }
     if (/Executable doesn't exist|please run[^\n]*playwright install|browser executable[^\n]*not found/i.test(message)) {
       return {
         status: 503,

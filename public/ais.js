@@ -208,6 +208,9 @@
       const error = new Error(body?.error || `HTTP ${response.status}`);
       error.status = response.status;
       error.code = body?.code;
+      error.retryAfterMs = body?.retryAfterMs;
+      error.busyReason = body?.busyReason || "";
+      error.loginBridge = body?.loginBridge || null;
       throw error;
     }
     return body;
@@ -2036,29 +2039,81 @@
   // ---------------------------------------------------------------------------
   // Error view
 
+  let busyRetryTimer = null;
+  let busyRetryCount = 0;
+  const MAX_BUSY_AUTO_RETRIES = 6;
+
+  function clearBusyRetryTimer() {
+    if (busyRetryTimer) {
+      clearTimeout(busyRetryTimer);
+      busyRetryTimer = null;
+    }
+  }
+
+  window.addEventListener("pagehide", clearBusyRetryTimer);
+
   function errorView(error) {
     const auth = error?.status === 401 || error?.code === "EPORTAL_LOGIN_REQUIRED";
-    const busy = error?.status === 409 || error?.code === "EPORTAL_PROFILE_BUSY";
+    const busy =
+      error?.status === 409 ||
+      error?.code === "EPORTAL_PROFILE_BUSY" ||
+      /currently in use/i.test(String(error?.message || ""));
+    const bridgeActive =
+      busy && (Boolean(error?.loginBridge?.active) || error?.busyReason === "login-bridge");
+
+    if (busy && !bridgeActive && busyRetryCount < MAX_BUSY_AUTO_RETRIES) {
+      busyRetryCount += 1;
+      const delayMs = Math.min(5000, Math.max(3000, Number(error?.retryAfterMs) || 3500));
+      clearBusyRetryTimer();
+      busyRetryTimer = window.setTimeout(() => {
+        busyRetryTimer = null;
+        void render();
+      }, delayMs);
+    }
+
+    const title = auth
+      ? "需要重新登入"
+      : bridgeActive
+        ? "需要完成 ePortal 登入"
+        : busy
+          ? "Server ePortal 正在忙碌"
+          : "這頁沒有載入";
+
+    const message = auth
+      ? "Server ePortal 的登入已逾期，請重新登入後再開啟學生管理。"
+      : bridgeActive
+        ? "目前有正在進行的 Server ePortal 登入工作階段，請前往繼續登入。"
+        : busy
+          ? "Server ePortal 正在忙碌，請稍候自動重試。"
+          : error?.message || "發生未預期的錯誤，請再試一次。";
+
     return h(
       "div",
       { class: "error", role: "alert" },
       icon("alert"),
-      h("h1", null, auth ? "需要重新登入" : busy ? "AIS 正在忙碌" : "這頁沒有載入"),
-      h(
-        "p",
-        null,
-        auth
-          ? "Server ePortal 的登入已逾期，請重新登入後再開啟學生管理。"
-          : busy
-            ? "AIS 正在處理另一個請求，請稍等幾秒再試一次。"
-            : error?.message || "發生未預期的錯誤，請再試一次。",
-      ),
+      h("h1", null, title),
+      h("p", null, message),
       h(
         "div",
         { class: "actions" },
         auth
           ? h("a", { class: "btn primary", href: "/server-login/?force=1&next=%2Fais" }, "登入 Server ePortal")
-          : h("button", { class: "btn primary", type: "button", onclick: () => render() }, icon("refresh"), "重試"),
+          : bridgeActive
+            ? h("a", { class: "btn primary", href: "/server-login/?next=%2Fais" }, "繼續登入 ePortal")
+            : h(
+                "button",
+                {
+                  class: "btn primary",
+                  type: "button",
+                  onclick: () => {
+                    clearBusyRetryTimer();
+                    busyRetryCount = 0;
+                    void render();
+                  },
+                },
+                icon("refresh"),
+                busy ? "立即重試" : "重試",
+              ),
         h("a", { class: "btn ghost", href: "/go/ais", target: "_blank", rel: "noopener" }, "在 AIS 開啟"),
       ),
     );
@@ -2085,6 +2140,7 @@
 
   async function render() {
     const token = ++renderToken;
+    clearBusyRetryTimer();
     closeDialog();
     menu.hidden = true;
     renderMenu();
@@ -2111,6 +2167,7 @@
     try {
       const content = await VIEWS[route.name](route, token);
       if (token !== renderToken) return;
+      busyRetryCount = 0;
       main.replaceChildren(...[content].flat(Infinity).filter(Boolean), footer());
     } catch (error) {
       if (token !== renderToken) return;

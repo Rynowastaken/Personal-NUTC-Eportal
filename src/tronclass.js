@@ -10,6 +10,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
+import { getLoginBridgeSummary } from "./login-bridge.js";
 import { createModuleHandoff } from "./portal-session.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -351,14 +352,32 @@ export async function handleTronclassRequest(req, res, url, { sendJson, sendErro
     }
     const login = error?.code === "EPORTAL_LOGIN_REQUIRED";
     const busy = error?.code === "EPORTAL_PROFILE_BUSY";
+    if (busy) {
+      const loginBridge = getLoginBridgeSummary();
+      const busyReason =
+        loginBridge.active ||
+        error?.owner === "login-bridge" ||
+        error?.busyReason === "login-bridge"
+          ? "login-bridge"
+          : "operation";
+      sendJson(res, 409, {
+        error:
+          busyReason === "login-bridge"
+            ? "伺服器 ePortal 正在進行登入作業，請完成或關閉登入頁後再試。"
+            : "伺服器 ePortal 目前正在執行其他作業，請稍候再試。",
+        code: "EPORTAL_PROFILE_BUSY",
+        retryAfterMs: 3000,
+        busyReason,
+        loginBridge,
+      });
+      return true;
+    }
     sendError(
       res,
-      login ? 401 : busy ? 409 : error?.statusCode || 502,
+      login ? 401 : error?.statusCode || 502,
       login
         ? "需要先登入 Server ePortal。"
-        : busy
-          ? "Portal 正在使用 ePortal（可能是登入頁開著），請稍後再試。"
-          : error?.message || "TronClass relay failed.",
+        : error?.message || "TronClass relay failed.",
       error?.code || "TRONCLASS_UNAVAILABLE",
     );
     return true;

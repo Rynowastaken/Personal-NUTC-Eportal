@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { getLoginBridgeSummary } from "./login-bridge.js";
 import { createModuleHandoff } from "./portal-session.js";
 import {
   addTapestryPathParams,
@@ -4245,7 +4246,34 @@ function resolveLibraryErrorStatus(error) {
   return 502;
 }
 
-function sendLibraryFailure(sendError, res, error, fallbackMessage, fallbackCode) {
+function sendLibraryFailure(
+  sendError,
+  res,
+  error,
+  fallbackMessage,
+  fallbackCode,
+  sendJson = null,
+) {
+  if (error?.code === "EPORTAL_PROFILE_BUSY" && typeof sendJson === "function") {
+    const loginBridge = getLoginBridgeSummary();
+    const busyReason =
+      loginBridge.active ||
+      error?.owner === "login-bridge" ||
+      error?.busyReason === "login-bridge"
+        ? "login-bridge"
+        : "operation";
+    sendJson(res, 409, {
+      error:
+        busyReason === "login-bridge"
+          ? "伺服器 ePortal 正在進行登入作業，請完成或關閉登入頁後再試。"
+          : "伺服器 ePortal 目前正在執行其他作業，請稍候再試。",
+      code: "EPORTAL_PROFILE_BUSY",
+      retryAfterMs: 3000,
+      busyReason,
+      loginBridge,
+    });
+    return;
+  }
   sendError(
     res,
     resolveLibraryErrorStatus(error),
@@ -4265,6 +4293,21 @@ export async function handleLibraryRequest(
   { sendJson, sendError, readJsonBody },
   deps = {},
 ) {
+  const dispatchFailure = (
+    errFn,
+    response,
+    error,
+    fallbackMessage,
+    fallbackCode,
+  ) =>
+    sendLibraryFailure(
+      errFn,
+      response,
+      error,
+      fallbackMessage,
+      fallbackCode,
+      sendJson,
+    );
   const {
     overviewFn = getLibraryOverview,
     searchCatalogFn = searchLibraryCatalog,
@@ -4306,7 +4349,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4331,7 +4374,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4354,7 +4397,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4373,7 +4416,7 @@ export async function handleLibraryRequest(
       const listId = decodeURIComponent(opacListDeleteMatch[1]);
       sendJson(res, 200, await opacMyListDeleteFn({ listId }));
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4397,7 +4440,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4425,7 +4468,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4449,7 +4492,7 @@ export async function handleLibraryRequest(
         await opacMyListRemoveFn({ titleIds: [titleId], listId }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4472,7 +4515,7 @@ export async function handleLibraryRequest(
       const items = await listFn();
       sendJson(res, 200, { ok: true, items: Array.isArray(items) ? items : [] });
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4496,7 +4539,7 @@ export async function handleLibraryRequest(
       const saved = await addFn(body);
       sendJson(res, 200, { ok: true, ...saved });
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4523,7 +4566,7 @@ export async function handleLibraryRequest(
       const result = await removeFn(id);
       sendJson(res, 200, { ok: true, ...result });
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4541,7 +4584,7 @@ export async function handleLibraryRequest(
       );
       sendJson(res, 200, await overviewFn({ force }));
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4571,7 +4614,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4590,7 +4633,7 @@ export async function handleLibraryRequest(
         await catalogAvailabilityFn(url.searchParams.get("ids") || ""),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4609,7 +4652,7 @@ export async function handleLibraryRequest(
         await catalogItemFn(url.searchParams.get("path") || ""),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4630,7 +4673,7 @@ export async function handleLibraryRequest(
         ),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4654,7 +4697,7 @@ export async function handleLibraryRequest(
         ),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4679,7 +4722,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4695,7 +4738,7 @@ export async function handleLibraryRequest(
       const body = await readJsonBody(req);
       sendJson(res, 200, await renewFn(body?.itemIds));
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4720,7 +4763,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4749,7 +4792,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4765,7 +4808,7 @@ export async function handleLibraryRequest(
       const body = await readJsonBody(req);
       sendJson(res, 200, await bookCarrelFn(body || {}));
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4781,7 +4824,7 @@ export async function handleLibraryRequest(
       const body = await readJsonBody(req);
       sendJson(res, 200, await cancelCarrelFn(body?.targetId || ""));
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4823,7 +4866,7 @@ export async function handleLibraryRequest(
       });
       res.end(cover.buffer);
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4850,7 +4893,7 @@ export async function handleLibraryRequest(
       });
       res.end(file.buffer);
     } catch (error) {
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,
@@ -4881,7 +4924,7 @@ export async function handleLibraryRequest(
         res.end();
         return true;
       }
-      sendLibraryFailure(
+      dispatchFailure(
         sendError,
         res,
         error,

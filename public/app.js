@@ -162,6 +162,8 @@ let stagedHitokotoSettings = normalizeHitokotoSettings();
 let absenceListData = null;
 let checkingSessionExpiry = null;
 let lastPortalCheckAt = 0;
+let serverLoginBridgeActive = false;
+let busyStatusRecheckTimer = null;
 
 const accountNameKey = "nutc-portal-account-name-v1";
 const accountAvatarKey = "nutc-portal-account-avatar-v1";
@@ -1070,16 +1072,38 @@ function setStatusIcon(kind) {
 function setServerStatus(status) {
   const state = status?.status || "error";
   const bridgeActive = Boolean(status?.loginBridge?.active);
+  serverLoginBridgeActive = bridgeActive;
+
+  if (busyStatusRecheckTimer && (bridgeActive || state !== "busy")) {
+    clearTimeout(busyStatusRecheckTimer);
+    busyStatusRecheckTimer = null;
+  }
 
   let label = "需登入";
   let detail = "Server ePortal 尚未登入";
   let iconKind = "login";
   let canLogout = false;
 
-  if (bridgeActive || state === "busy") {
+  if (bridgeActive) {
+    label = "登入中";
+    detail = "ePortal 登入工作階段進行中，點擊可繼續登入";
+    iconKind = "busy";
+  } else if (state === "busy") {
     label = "使用中";
     detail = "Server ePortal 正在使用中";
     iconKind = "busy";
+    if (!busyStatusRecheckTimer) {
+      busyStatusRecheckTimer = window.setTimeout(async () => {
+        busyStatusRecheckTimer = null;
+        try {
+          const refreshed = await api("/api/portal-status");
+          lastPortalCheckAt = Date.now();
+          setServerStatus(refreshed);
+        } catch {
+          // Leave current status intact if recheck fails.
+        }
+      }, 4_000);
+    }
   } else if (state === "valid") {
     label = "已連線";
     detail = "Server ePortal 已登入";
@@ -1123,8 +1147,11 @@ function setServerStatus(status) {
   serverStatusButton.title = detail;
   serverStatusButton.setAttribute("aria-label", detail);
 
-  serverLoginAction.querySelector("span").textContent =
-    canLogout ? "重新登入" : "登入";
+  serverLoginAction.querySelector("span").textContent = bridgeActive
+    ? "繼續登入"
+    : canLogout
+      ? "重新登入"
+      : "登入";
   serverLogoutAction.classList.toggle("hidden", !canLogout);
   serverLogoutAction.classList.toggle("flex", canLogout);
 }
@@ -2622,9 +2649,20 @@ accountSettingsSave.addEventListener("click", async () => {
 });
 
 serverLoginAction.addEventListener("click", () => {
+  if (serverLoginBridgeActive) {
+    window.location.assign("/server-login/");
+    return;
+  }
   // This control explicitly says re-login. Do not silently reuse a valid
   // server session and bounce straight back to the dashboard.
   window.location.assign("/server-login/?force=1");
+});
+
+window.addEventListener("pagehide", () => {
+  if (busyStatusRecheckTimer) {
+    clearTimeout(busyStatusRecheckTimer);
+    busyStatusRecheckTimer = null;
+  }
 });
 
 themeDialogClose.addEventListener("click", () => {
