@@ -98,6 +98,7 @@ h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; letter-spacing: -.01em
 h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .section { margin-top: 36px; scroll-margin-top: 72px; }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+.section-head:has(.select-field[data-open="true"]) { position: relative; z-index: 50; }
 .section-head h2 { margin: 0; }
 .section-controls { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; flex-wrap: wrap; }
 .count { color: var(--faint); font-weight: 500; margin-left: 6px; font-variant-numeric: tabular-nums; }
@@ -168,10 +169,9 @@ h3 { margin: 0; font-size: 14px; font-weight: 600; }
   max-height: min(320px, calc(100dvh - 120px));
   overflow-y: auto; scrollbar-width: thin;
   border: 1px solid var(--edge-strong); border-radius: var(--radius);
+  background: #1a161d;
   background: var(--raised);
-  box-shadow: 0 18px 38px rgba(0, 0, 0, .52);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: 0 18px 38px rgba(0, 0, 0, .58);
   opacity: 0; visibility: hidden; pointer-events: none;
   transform: translate3d(0, -8px, 0) scale(.985);
   transform-origin: top center;

@@ -3213,7 +3213,7 @@ export async function openAisWithServerSession({
       }
 
       const error = new Error(
-        "Server ePortal session expired. Run: npm run login",
+        "Server ePortal 登入工作階段已過期，請重新登入。",
       );
       error.code = "EPORTAL_LOGIN_REQUIRED";
       throw error;
@@ -3251,7 +3251,7 @@ export async function openAisWithServerSession({
 
       if (waitOutcome.kind === "login") {
         const error = new Error(
-          "Server ePortal session expired. Run: npm run login",
+          "Server ePortal 登入工作階段已過期，請重新登入。",
         );
         error.code = "EPORTAL_LOGIN_REQUIRED";
         throw error;
@@ -3288,7 +3288,7 @@ export async function openAisWithServerSession({
 
       if (isEportalLoginPath(page.url())) {
         const error = new Error(
-          "Server ePortal session expired. Run: npm run login",
+          "Server ePortal 登入工作階段已過期，請重新登入。",
         );
         error.code = "EPORTAL_LOGIN_REQUIRED";
         throw error;
@@ -3345,10 +3345,10 @@ export async function requireServerPortalSession() {
   if (!status.valid) {
     const error = new Error(
       status.status === "not-configured"
-        ? "Server ePortal profile is not configured. Run: npm run login"
+        ? "尚未完成 Server ePortal 登入設定，請先登入。"
         : status.status === "needs-login"
-          ? "Server ePortal session expired. Run: npm run login"
-          : "Server ePortal session could not be verified.",
+          ? "Server ePortal 登入工作階段已過期，請重新登入。"
+          : "無法驗證 Server ePortal 登入狀態，請稍後重試。",
     );
 
     error.portalStatus = status;

@@ -476,6 +476,8 @@ button.row:first-child { border-top: 0; }
 .settings-section h3 .i { width: 16px; height: 16px; color: var(--primary); }
 .settings-section .fields { display: grid; gap: 16px; }
 .ai-settings .field { display: grid; gap: 8px; }
+.ai-settings .field:has(.provider-trigger[aria-expanded="true"]),
+.ai-settings .field:has(.provider-menu[data-state="open"]) { position: relative; z-index: 60; }
 .ai-settings .field > span { font-size: 14px; font-weight: 600; line-height: 20px; color: var(--text); }
 .ai-settings .hint { color: var(--muted); font-size: 12px; font-weight: 500; line-height: 20px; }
 .ai-settings input:not([type="checkbox"]) {
@@ -507,8 +509,7 @@ button.row:first-child { border-top: 0; }
 .provider-menu {
   position: absolute; inset-inline: 0; top: calc(100% + 7px); z-index: 70; padding: 6px;
   border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgb(24, 20, 29);
-  box-shadow: 0 16px 38px rgba(0, 0, 0, .48);
-  backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, .56);
   opacity: 0; visibility: hidden; pointer-events: none; transform: translate3d(0, -8px, 0) scale(.985);
   transform-origin: top center;
   transition: opacity .18s ease, transform .24s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .24s;

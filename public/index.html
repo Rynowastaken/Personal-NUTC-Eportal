@@ -90,12 +90,13 @@
               id="serverStatusText"
               class="max-w-0 overflow-hidden whitespace-nowrap opacity-0 tracking-[-0.01em] transition-[max-width,opacity] duration-200 ease-soft-out"
             >檢查中</span>
-            <i
+            <span
               id="serverStatusChevron"
-              data-lucide="chevron-down"
-              class="h-4 w-0 shrink-0 overflow-hidden text-[var(--muted)] opacity-0 transition-[width,opacity,transform] duration-200 ease-soft-out"
+              class="inline-flex h-4 w-0 shrink-0 items-center justify-center overflow-hidden text-[var(--muted)] opacity-0 transition-[width,opacity,transform] duration-200 ease-soft-out"
               aria-hidden="true"
-            ></i>
+            >
+              <i data-lucide="chevron-down" class="h-4 w-4 shrink-0"></i>
+            </span>
           </button>
 
           <div
@@ -569,7 +570,7 @@
           </div>
 
           <div class="min-w-0 flex-1">
-            <strong class="block text-sm font-semibold">Account picture</strong>
+            <strong class="block text-sm font-semibold">帳號頭像</strong>
             <p class="mt-1 text-xs font-medium leading-5 text-[var(--muted)]">
               圖片會儲存在 Portal Server，所有裝置會共用。
             </p>
@@ -595,7 +596,7 @@
         </div>
 
         <label class="mt-5 grid gap-2">
-          <span class="text-sm font-semibold">Username</span>
+          <span class="text-sm font-semibold">顯示名稱</span>
           <input
             id="accountUsername"
             class="min-h-[46px] w-full rounded-[5px] border border-white/[.12] bg-white/[.07] px-3 text-sm font-semibold text-[var(--foreground)] outline-none transition placeholder:text-[var(--faint)] focus:border-[var(--primary)] focus:ring-4 focus:ring-[var(--primary-ring)]"
@@ -628,7 +629,7 @@
             class="portal-button min-h-[44px] rounded-[5px] px-4 text-sm font-semibold"
             type="button"
           >
-            Save
+            儲存
           </button>
         </footer>
       </section>
