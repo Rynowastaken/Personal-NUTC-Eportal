@@ -306,7 +306,7 @@ const SEED_BOOKS = [
     isbn: "9784874248027",
     callNumber: "803.16 4425 110",
     campus: "語言中心",
-    scopes: ["ALL", "SM", "LANG", "BOOK"],
+    scopes: ["ALL", "LANG", "BOOK"],
     preset: "",
     lang: ["JPN", "日文"],
     topic: ["LANG", "語言學習與文法"],

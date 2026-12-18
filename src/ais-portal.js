@@ -11,6 +11,23 @@ const AIS_COURSE_URL =
   "https://ais.nutc.edu.tw/student/courses/course_details.aspx";
 
 const CACHE_TTL_MS = 5 * 60_000;
+const ANNOUNCEMENT_CACHE_MAX = 20;
+const DETAIL_CACHE_MAX = 100;
+const COURSE_CACHE_MAX = 100;
+
+function setBoundedCache(cache, key, value, maxEntries) {
+  if (cache.has(key)) cache.delete(key);
+  const now = Date.now();
+  for (const [k, entry] of cache) {
+    if (now - entry.cachedAtMs >= CACHE_TTL_MS) cache.delete(k);
+  }
+  while (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+  cache.set(key, { cachedAtMs: now, value });
+}
 
 let cachedOverview = null;
 let overviewInFlight = null;
@@ -362,10 +379,16 @@ function normalizeGrade(value) {
 }
 
 function buildGrades(parsed) {
+  const rowsBySemester = new Map();
+  for (const row of parsed.rows || []) {
+    const list = rowsBySemester.get(row.semester);
+    const enriched = { ...row, gradeInfo: normalizeGrade(row.grade) };
+    if (list) list.push(enriched);
+    else rowsBySemester.set(row.semester, [enriched]);
+  }
+
   const semesters = (parsed.options || []).map((option) => {
-    const rows = (parsed.rows || [])
-      .filter((row) => row.semester === option.value)
-      .map((row) => ({ ...row, gradeInfo: normalizeGrade(row.grade) }));
+    const rows = rowsBySemester.get(option.value) || [];
     return {
       value: option.value,
       label: option.label,
@@ -374,12 +397,9 @@ function buildGrades(parsed) {
     };
   });
 
-  if (!semesters.length && parsed.rows?.length) {
-    const values = [...new Set(parsed.rows.map((row) => row.semester).filter(Boolean))];
-    for (const value of values) {
-      const rows = parsed.rows
-        .filter((row) => row.semester === value)
-        .map((row) => ({ ...row, gradeInfo: normalizeGrade(row.grade) }));
+  if (!semesters.length && rowsBySemester.size) {
+    for (const [value, rows] of rowsBySemester) {
+      if (!value) continue;
       semesters.push({ value, label: value, rows, summary: parsed.summary || {} });
     }
   }
@@ -756,7 +776,7 @@ export async function getAisCourseDetail({ ccid, sem, force = false } = {}) {
         ccid: courseId,
         ...detail,
       };
-      courseCache.set(key, { cachedAtMs: Date.now(), value });
+      setBoundedCache(courseCache, key, value, COURSE_CACHE_MAX);
       return { ...value, cached: false, stale: false };
     } catch (error) {
       if (error?.code === "EPORTAL_LOGIN_REQUIRED") {
@@ -829,7 +849,7 @@ export async function getAisAnnouncements({ page = 1, force = false } = {}) {
         page: pageNumber,
         ...list,
       };
-      announcementCache.set(pageNumber, { cachedAtMs: Date.now(), value });
+      setBoundedCache(announcementCache, pageNumber, value, ANNOUNCEMENT_CACHE_MAX);
       return { ...value, cached: false };
     } finally {
       await session.context.close().catch(() => {});
@@ -910,7 +930,9 @@ export async function getAisAnnouncement(id, { force = false } = {}) {
         id: bulletinId,
         ...detail,
       };
-      detailCache.set(bulletinId, { cachedAtMs: Date.now(), value });
+      if (detail.title || detail.bodyText || detail.attachments?.length) {
+        setBoundedCache(detailCache, bulletinId, value, DETAIL_CACHE_MAX);
+      }
       return { ...value, cached: false };
     } finally {
       await session.context.close().catch(() => {});

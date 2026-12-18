@@ -484,7 +484,9 @@ button.row:first-child { border-top: 0; }
 }
 .ai-settings input::placeholder { color: var(--muted); font-weight: 500; }
 .ai-settings input:not([type="checkbox"]):focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-ring); }
-.provider-field { position: relative; }
+.provider-field { position: relative; z-index: 1; }
+.provider-field:has(.provider-trigger[aria-expanded="true"]),
+.provider-field:has(.provider-menu[data-state="open"]) { z-index: 60; }
 .provider-trigger {
   display: flex; width: 100%; min-height: 46px; align-items: center; justify-content: space-between; gap: 12px;
   padding: 9px 12px 9px 14px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 5px;
@@ -504,8 +506,8 @@ button.row:first-child { border-top: 0; }
 .provider-trigger[aria-expanded="true"] .provider-chevron { transform: rotate(180deg); }
 .provider-menu {
   position: absolute; inset-inline: 0; top: calc(100% + 7px); z-index: 70; padding: 6px;
-  border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgba(24, 20, 29, .97);
-  box-shadow: 0 16px 38px rgba(0, 0, 0, .36);
+  border: 1px solid rgba(255, 255, 255, .14); border-radius: 6px; background: rgb(24, 20, 29);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, .48);
   backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
   opacity: 0; visibility: hidden; pointer-events: none; transform: translate3d(0, -8px, 0) scale(.985);
   transform-origin: top center;
@@ -736,16 +738,25 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   };
 
+  const iconTemplates = new Map();
   function icon(name) {
-    const span = document.createElement("span");
-    span.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.file}</svg>`;
-    return span.firstChild;
+    const key = ICONS[name] ? name : "file";
+    let tpl = iconTemplates.get(key);
+    if (!tpl) {
+      const span = document.createElement("span");
+      span.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[key]}</svg>`;
+      tpl = span.firstChild;
+      iconTemplates.set(key, tpl);
+    }
+    return tpl.cloneNode(true);
   }
+
+  const sharedHtmlParser = new DOMParser();
 
   // Teacher-written rich text: keep structure and links, drop scripts, inline
   // styles (Word colours that vanish on dark) and event handlers.
   function richText(html) {
-    const doc = new DOMParser().parseFromString(`<div>${html || ""}</div>`, "text/html");
+    const doc = sharedHtmlParser.parseFromString(`<div>${html || ""}</div>`, "text/html");
     doc.querySelectorAll("script, style, iframe, object, embed, link, meta, form, input, button, textarea, select").forEach((n) => n.remove());
     doc.querySelectorAll("*").forEach((el) => {
       for (const attr of [...el.attributes]) {
@@ -770,7 +781,11 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
   // boundaries become line breaks so paragraphs stay readable.
   function plainText(html) {
     if (!html) return "";
-    const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+    const raw = String(html);
+    if (!/[<&]/.test(raw)) {
+      return raw.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    }
+    const doc = sharedHtmlParser.parseFromString(`<div>${raw}</div>`, "text/html");
     const box = doc.body.firstChild;
     box.querySelectorAll("br").forEach((node) => node.replaceWith("\n"));
     box.querySelectorAll("p, div, li, tr, h1, h2, h3, h4, h5, h6").forEach((node) => node.append("\n"));
@@ -792,15 +807,20 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     hourCycle: "h23",
   });
   const monthDay = new Intl.DateTimeFormat("zh-TW", { timeZone: TZ, month: "numeric", day: "numeric" });
+  const headingDate = new Intl.DateTimeFormat("zh-TW", { timeZone: TZ, month: "long", day: "numeric", weekday: "long" });
 
   const toDate = (iso) => {
     if (!iso) return null;
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? null : d;
   };
-  const when = (iso) => (toDate(iso) ? dateTime.format(toDate(iso)) : "");
-  const whenFull = (iso) => (toDate(iso) ? fullDateTime.format(toDate(iso)) : "");
-  const day = (iso) => (toDate(iso) ? monthDay.format(toDate(iso)) : "");
+  const formatIso = (fmt, iso) => {
+    const d = toDate(iso);
+    return d ? fmt.format(d) : "";
+  };
+  const when = (iso) => formatIso(dateTime, iso);
+  const whenFull = (iso) => formatIso(fullDateTime, iso);
+  const day = (iso) => formatIso(monthDay, iso);
 
   function span(ms) {
     const abs = Math.abs(ms);
@@ -929,14 +949,29 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
 
   // GETs are cached briefly so moving between a course and its items is instant.
   const cache = new Map();
+  const CACHE_TTL_MS = 90e3;
+  const CACHE_MAX_ENTRIES = 80;
+  function setCachedGet(key, promise) {
+    const now = Date.now();
+    if (cache.has(key)) cache.delete(key);
+    for (const [k, entry] of cache) {
+      if (now - entry.at >= CACHE_TTL_MS) cache.delete(k);
+    }
+    while (cache.size >= CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+    cache.set(key, { at: now, promise });
+  }
   function get(path) {
     const hit = cache.get(path);
-    if (hit && Date.now() - hit.at < 90e3) return hit.promise;
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.promise;
     const promise = request(path).catch((error) => {
       cache.delete(path);
       throw error;
     });
-    cache.set(path, { at: Date.now(), promise });
+    setCachedGet(path, promise);
     return promise;
   }
   const soft = (promise, fallback) => promise.catch((error) => (error.kind === "auth" ? Promise.reject(error) : fallback));
@@ -1039,10 +1074,21 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
       script.dataset.aiKatex = "";
       script.addEventListener(
         "load",
-        () => resolve(window.katex && typeof window.katex.renderToString === "function" ? window.katex : null),
+        () => {
+          const k = window.katex && typeof window.katex.renderToString === "function" ? window.katex : null;
+          if (!k) katexLoading = null;
+          resolve(k);
+        },
         { once: true },
       );
-      script.addEventListener("error", () => resolve(null), { once: true });
+      script.addEventListener(
+        "error",
+        () => {
+          katexLoading = null;
+          resolve(null);
+        },
+        { once: true },
+      );
       document.head.append(script);
     });
     return katexLoading;
@@ -1819,14 +1865,16 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     const promise = request("/api/my-courses", {
       method: "POST",
       body: { page: 1, page_size: 200, conditions: {}, fields: COURSE_FIELDS },
-    }).then((data) => (data.courses || []).map(normalizeCourse));
+    }).then((data) => {
+      const today = new Date().toISOString().slice(0, 10);
+      return (data.courses || []).map((course) => normalizeCourse(course, today));
+    });
     promise.catch(() => cache.delete(key));
-    cache.set(key, { at: Date.now(), promise });
+    setCachedGet(key, promise);
     return promise;
   }
 
-  function normalizeCourse(course) {
-    const today = new Date().toISOString().slice(0, 10);
+  function normalizeCourse(course, today = new Date().toISOString().slice(0, 10)) {
     let status = "ongoing";
     if (course.start_date && course.start_date > today) status = "notStarted";
     else if (course.end_date && course.end_date < today) status = "closed";
@@ -1881,13 +1929,24 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     ].filter((item) => item.raw.published !== false);
 
     const visibleModules = (modules.modules || []).filter((m) => !m.is_hidden).sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+    const known = new Set(visibleModules.map((m) => m.id));
+    const itemsByModule = new Map();
+    const loose = [];
+    for (const item of items) {
+      if (known.has(item.moduleId)) {
+        const bucket = itemsByModule.get(item.moduleId);
+        if (bucket) bucket.push(item);
+        else itemsByModule.set(item.moduleId, [item]);
+      } else {
+        loose.push(item);
+      }
+    }
     const groups = visibleModules.map((m) => ({
       id: m.id,
       name: m.name,
-      items: items.filter((i) => i.moduleId === m.id).sort((a, b) => a.sort - b.sort),
+      items: (itemsByModule.get(m.id) || []).sort((a, b) => a.sort - b.sort),
     }));
-    const known = new Set(visibleModules.map((m) => m.id));
-    const loose = items.filter((i) => !known.has(i.moduleId)).sort((a, b) => a.sort - b.sort);
+    loose.sort((a, b) => a.sort - b.sort);
     if (loose.length) groups.push({ id: 0, name: "其他", items: loose });
     const ordered = groups.flatMap((g) => g.items);
 
@@ -2537,7 +2596,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
         h(
           "div",
           { class: "settings-actions" },
-          h("button", { class: "btn primary", type: "button", onclick: closeAiSettings }, "關閉"),
+          h("button", { class: "btn", type: "button", onclick: closeAiSettings }, "關閉"),
           save,
         ),
       ),
@@ -2558,13 +2617,14 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
 
     panel.focus({ preventScroll: true });
     restoreLockedScroll();
+    const currentModal = settingsModal;
     fetch("/api/preferences", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
       })
       .then((data) => {
-        if (!settingsModal) return;
+        if (settingsModal !== currentModal) return;
         const ai = data?.ai || {};
         enabled.checked = ai.enabled === true;
         setProviderSelection(ai.provider === "openai" ? "openai" : "opencode-go", { emit: false });
@@ -2576,7 +2636,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
         for (const control of formControls) control.disabled = false;
       })
       .catch(() => {
-        if (!settingsModal) return;
+        if (settingsModal !== currentModal) return;
         setStatus("無法載入 AI 設定。", "error");
         for (const control of formControls) control.disabled = false;
       });
@@ -2741,7 +2801,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
         )
       : h("div", { class: "list" }, h("div", { class: "empty" }, h("strong", null, "沒有待辦事項"), "作業和測驗開放後會出現在這裡。"));
 
-    const today = new Intl.DateTimeFormat("zh-TW", { timeZone: TZ, month: "long", day: "numeric", weekday: "long" }).format(new Date());
+    const today = headingDate.format(new Date());
     return [
       h("h1", { class: "num" }, today),
       h("section", { class: "section", "aria-labelledby": "due-h" }, h("div", { class: "section-head" }, h("h2", { id: "due-h" }, "待辦", due.length ? h("span", { class: "count num" }, due.length) : null)), todoList),
@@ -2779,10 +2839,15 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     let filter = "ongoing";
     let query = "";
     const list = h("div", { class: "list" });
+    const courseSearchText = new Map(
+      courses.map((c) => [c, `${c.name} ${c.course_code} ${c.teachers}`.toLowerCase()]),
+    );
 
     const draw = () => {
       const q = query.trim().toLowerCase();
-      const shown = courses.filter((c) => (filter === "all" || c.status === filter) && (!q || `${c.name} ${c.course_code} ${c.teachers}`.toLowerCase().includes(q)));
+      const shown = courses.filter(
+        (c) => (filter === "all" || c.status === filter) && (!q || courseSearchText.get(c).includes(q)),
+      );
       list.replaceChildren(
         ...(shown.length
           ? shown.map((c) =>
@@ -4940,6 +5005,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
       }
       enterFullscreen()
         .then(() => {
+          if (disposed) return;
           if (document.fullscreenElement && dialogKind === "fullscreen") closeDialog();
         })
         .catch(() => {});
@@ -4948,6 +5014,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     function resumeAfterFailedSubmit() {
       enterFullscreen()
         .then(() => {
+          if (disposed) return;
           if (!expired && !locked) {
             setPaperDisabled(false);
             paintProgress();

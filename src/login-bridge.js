@@ -212,17 +212,14 @@ async function closeActive() {
   }
 }
 
+const DASHBOARD_HOSTNAME = new URL(EPORTAL_DASHBOARD).hostname;
+
 async function loginComplete(page) {
   const url = new URL(page.url());
-  const dashboardUrl = new URL(EPORTAL_DASHBOARD);
-  const hasStudentButton =
-    (await page.locator(STUDENT_BUTTON_SELECTOR).count()) > 0;
-
-  return (
-    url.protocol === "https:" &&
-    url.hostname === dashboardUrl.hostname &&
-    hasStudentButton
-  );
+  if (url.protocol !== "https:" || url.hostname !== DASHBOARD_HOSTNAME) {
+    return false;
+  }
+  return (await page.locator(STUDENT_BUTTON_SELECTOR).count()) > 0;
 }
 
 async function waitForLoginCompletion(page, timeoutMs = 7_000) {
@@ -470,6 +467,14 @@ async function buildState(session = active) {
 
   const page = session.page;
   if (await loginComplete(page)) {
+    if (session.complete || session.cancelled) {
+      return {
+        active: false,
+        complete: session.complete,
+        phase: session.complete ? "complete" : "closed",
+        expiresAt: session.expiresAt,
+      };
+    }
     session.complete = true;
     session.phase = "complete";
     session.launchToken = null;
@@ -520,8 +525,9 @@ async function buildState(session = active) {
 
 async function pageHasLoginControls(page) {
   return (
-    (await page.locator('input[type="password"]').count()) > 0 ||
-    (await page.locator('input[placeholder*="密碼"]').count()) > 0
+    (await page
+      .locator('input[type="password"], input[placeholder*="密碼"]')
+      .count()) > 0
   );
 }
 
@@ -884,10 +890,10 @@ export async function applyLoginBridgeAction(token, action = {}) {
 
     if ((await locator.count()) !== 1) continue;
 
-    const tag = await locator.evaluate((element) => element.tagName.toLowerCase());
-    const type = await locator.evaluate((element) =>
-      String(element.getAttribute("type") || "").toLowerCase(),
-    );
+    const { tag, type } = await locator.evaluate((element) => ({
+      tag: element.tagName.toLowerCase(),
+      type: String(element.getAttribute("type") || "").toLowerCase(),
+    }));
 
     if (tag === "select") {
       await locator.selectOption(String(value ?? ""));

@@ -213,7 +213,10 @@ import OpenCC from "opencc-js";
   }
   async function refreshQuote() {
     if (!state.hitokotoEnabled || $("demoQuoteRefresh").disabled) return;
-    if (Date.now() - lastFetchAt < 5000) return;
+    if (Date.now() - lastFetchAt < 5000) {
+      $("demoQuoteStatus").textContent = "請稍候再換一句。";
+      return;
+    }
     lastFetchAt = Date.now();
     $("demoQuoteRefresh").disabled = true;
     $("demoQuoteStatus").textContent = "正在取得一言…";

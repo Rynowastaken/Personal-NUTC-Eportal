@@ -31,26 +31,34 @@ let scheduleDetail = null;
 let renderedClass = "";
 let renderedAbsences = "";
 
+const TAIPEI_CLOCK_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Taipei",
+  weekday: "short",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const WEEKDAY_INDEX = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+
 export function taipeiClock(now = new Date()) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Taipei",
-      weekday: "short",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(now)
-      .map((part) => [part.type, part.value]),
-  );
-  const weekdayIndex = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    .indexOf(parts.weekday);
+  let weekday = "";
+  let month = "";
+  let day = "";
+  let hour = 0;
+  let minute = 0;
+  for (const part of TAIPEI_CLOCK_FORMATTER.formatToParts(now)) {
+    if (part.type === "weekday") weekday = part.value;
+    else if (part.type === "month") month = part.value;
+    else if (part.type === "day") day = part.value;
+    else if (part.type === "hour") hour = Number(part.value);
+    else if (part.type === "minute") minute = Number(part.value);
+  }
   return {
-    dayIndex: weekdayIndex,
-    date: `${parts.month}/${parts.day}`,
-    minutes: Number(parts.hour) * 60 + Number(parts.minute),
+    dayIndex: WEEKDAY_INDEX[weekday] ?? -1,
+    date: `${month}/${day}`,
+    minutes: hour * 60 + minute,
   };
 }
 
@@ -251,8 +259,14 @@ export function initTodayTiles() {
   });
   document.addEventListener("nutc:absences", (event) => renderAbsences(event.detail));
   window.setInterval(() => {
+    if (document.hidden) return;
     renderNextClass();
     renderToday();
   }, 30_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    renderNextClass();
+    renderToday();
+  });
   bindTilt();
 }

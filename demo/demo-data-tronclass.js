@@ -641,7 +641,7 @@ export function createTronclassMockHandler() {
       }
     }
     if (p === "/api/preferences") {
-      return { status: 200, body: {} };
+      return { status: 200, body: { ai: aiConfig } };
     }
 
     if (p === "/tronclass/api/my-courses") {

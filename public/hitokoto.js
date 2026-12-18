@@ -151,12 +151,19 @@ export function createHitokotoWidget({
 
     if (current.language === "original") return;
     const language = current.language;
+    let translationTimer = null;
     const localized = await Promise.race([
       translateQuote(lastQuote.text, language),
-      new Promise((resolve) => setTimeout(() => resolve({
-        text: lastQuote.text, translated: false,
-      }), 4000)),
-    ]).catch(() => ({ text: lastQuote.text, translated: false }));
+      new Promise((resolve) => {
+        translationTimer = setTimeout(() => resolve({
+          text: lastQuote.text, translated: false,
+        }), 4000);
+      }),
+    ])
+      .catch(() => ({ text: lastQuote.text, translated: false }))
+      .finally(() => {
+        if (translationTimer !== null) clearTimeout(translationTimer);
+      });
     if (id !== requestId || !current.enabled) return;
     if (localized.translated) {
       subtitle.textContent = "「" + localized.text + "」";

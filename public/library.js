@@ -229,13 +229,21 @@
     spark: '<path d="M12 2.5v19M3.77 7.25l16.46 9.5M20.23 7.25l-16.46 9.5"/>',
   };
 
+  const iconTemplates = new Map();
   function icon(name, cls = "i") {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("class", cls);
-    svg.innerHTML = ICONS[name] || ICONS.book;
-    return svg;
+    const key = ICONS[name] ? name : "book";
+    let tpl = iconTemplates.get(key);
+    if (!tpl) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      svg.innerHTML = ICONS[name] || ICONS.book;
+      tpl = svg;
+      iconTemplates.set(key, tpl);
+    }
+    const node = tpl.cloneNode(true);
+    node.setAttribute("class", cls);
+    return node;
   }
 
   // ---------------------------------------------------------------------------
@@ -422,8 +430,13 @@
         }).toString();
         const defaultCatalog = getClientCatalogCache(defaultCatalogKey);
         const myListsById = {};
+        const snapshotNow = Date.now();
         for (const [id, entry] of clientMyListsCache.entries()) {
-          if (entry?.data) myListsById[id] = entry.data;
+          if (!entry || snapshotNow >= entry.expiresAt) {
+            clientMyListsCache.delete(id);
+            continue;
+          }
+          if (entry.data) myListsById[id] = entry.data;
         }
         const now = new Date();
         const calKey = `${state.calYear}-${state.calMonth}`;
@@ -565,10 +578,40 @@
     state.favoriteIds = new Set(state.favorites.map((item) => String(item.id)));
   }
 
+  function applyFavoriteButtonState(btn, id, targetName) {
+    const isFav = state.favoriteIds.has(id);
+    const busy = state.favoritePendingIds.has(id);
+    btn.setAttribute("aria-pressed", String(isFav));
+    btn.disabled = busy;
+    const label = isFav ? `從「${targetName}」移除` : `加入「${targetName}」`;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    const txt = btn.querySelector("[data-fav-label]");
+    if (txt) txt.textContent = isFav ? "已在清單" : "加入清單";
+  }
+
   function syncAllFavoriteButtonsInDom() {
+    const targetName = state.activeListName || "清單";
     for (const btn of document.querySelectorAll(".fav-btn[data-fav-book-id]")) {
-      syncFavoriteButtonsInDom(btn.getAttribute("data-fav-book-id"));
+      const id = btn.getAttribute("data-fav-book-id");
+      if (id) applyFavoriteButtonState(btn, id, targetName);
     }
+  }
+
+  const MAX_CLIENT_MYLISTS_CACHE = 24;
+  function setClientMyListsCache(id, entry) {
+    const key = String(id);
+    if (clientMyListsCache.has(key)) clientMyListsCache.delete(key);
+    const now = Date.now();
+    for (const [k, v] of clientMyListsCache) {
+      if (!v || now >= v.expiresAt) clientMyListsCache.delete(k);
+    }
+    while (clientMyListsCache.size >= MAX_CLIENT_MYLISTS_CACHE) {
+      const oldest = clientMyListsCache.keys().next().value;
+      if (oldest === undefined) break;
+      clientMyListsCache.delete(oldest);
+    }
+    clientMyListsCache.set(key, entry);
   }
 
   function scheduleAllListsPrefetch() {
@@ -587,6 +630,7 @@
 
     listPrefetchTimer = setTimeout(async () => {
       listPrefetchTimer = null;
+      let updatedAny = false;
       for (let i = 0; i < candidates.length; i += 2) {
         const batch = candidates.slice(i, i + 2);
         await Promise.allSettled(
@@ -595,12 +639,12 @@
             try {
               const data = await apiJson(`/api/library/opac/mylists?listId=${encodeURIComponent(id)}`);
               if (data && typeof data === "object") {
-                clientMyListsCache.set(String(data.activeListId || id), {
+                setClientMyListsCache(data.activeListId || id, {
                   data,
                   fetchedAt: Date.now(),
                   expiresAt: Date.now() + MYLISTS_CLIENT_TTL_MS,
                 });
-                scheduleLibrarySnapshotSave();
+                updatedAny = true;
               }
             } catch {
               // Best-effort prefetch; ignore transient failures.
@@ -610,6 +654,7 @@
           }),
         );
       }
+      if (updatedAny) scheduleLibrarySnapshotSave();
     }, 180);
   }
 
@@ -634,7 +679,7 @@
     state.favoritesLoaded = true;
     state.favoritesError = "";
     state.favoritesErrorObj = null;
-    clientMyListsCache.set(String(res.activeListId ?? state.activeListId ?? "0"), {
+    setClientMyListsCache(res.activeListId ?? state.activeListId ?? "0", {
       data: res,
       fetchedAt: Date.now(),
       expiresAt: Date.now() + MYLISTS_CLIENT_TTL_MS,
@@ -647,20 +692,14 @@
   function syncFavoriteButtonsInDom(bookId) {
     const id = String(bookId || "").trim();
     if (!id) return;
-    const isFav = state.favoriteIds.has(id);
-    const busy = state.favoritePendingIds.has(id);
     const targetName = state.activeListName || "清單";
     for (const btn of document.querySelectorAll(".fav-btn[data-fav-book-id]")) {
       if (btn.getAttribute("data-fav-book-id") !== id) continue;
-      btn.setAttribute("aria-pressed", String(isFav));
-      btn.disabled = busy;
-      const label = isFav ? `從「${targetName}」移除` : `加入「${targetName}」`;
-      btn.setAttribute("aria-label", label);
-      btn.setAttribute("title", label);
-      const txt = btn.querySelector("[data-fav-label]");
-      if (txt) txt.textContent = isFav ? "已在清單" : "加入清單";
+      applyFavoriteButtonState(btn, id, targetName);
     }
   }
+
+  const myListsSilentInFlight = new Map();
 
   async function loadFavorites({
     listId = state.activeListId,
@@ -669,13 +708,16 @@
   } = {}) {
     const targetId = String(listId || state.activeListId || "0");
     if (state.favoritesLoading && !force && !silent) return;
+    if (silent && myListsSilentInFlight.has(targetId)) {
+      return myListsSilentInFlight.get(targetId);
+    }
 
     const cached = !force ? clientMyListsCache.get(targetId) : null;
     if (cached && Date.now() < cached.expiresAt && !silent) {
       applyMyListsResponse(cached.data);
       if (Date.now() - cached.fetchedAt > 30_000) {
         void loadFavorites({ listId: targetId, silent: true }).then(() => {
-          if ((matchRoute(new URL(location.href)) || {}).name === "favorites") render();
+          if (lastRouteName === "favorites") render();
         });
       }
       return;
@@ -686,38 +728,45 @@
       state.favoritesError = "";
       state.favoritesErrorObj = null;
     }
-    try {
-      const qs = new URLSearchParams();
-      if (listId) qs.set("listId", String(listId));
-      if (force) qs.set("refresh", "1");
-      const queryStr = qs.toString();
-      const res = await apiJson(
-        `/api/library/opac/mylists${queryStr ? `?${queryStr}` : ""}`,
-      );
-      const resolvedId = String(res?.activeListId ?? targetId);
-      clientMyListsCache.set(resolvedId, {
-        data: res,
-        fetchedAt: Date.now(),
-        expiresAt: Date.now() + MYLISTS_CLIENT_TTL_MS,
-      });
-      if (!listId || String(state.activeListId || "0") === String(listId) || String(state.activeListId || "0") === resolvedId) {
-        applyMyListsResponse(res);
+    const task = (async () => {
+      try {
+        const qs = new URLSearchParams();
+        if (listId) qs.set("listId", String(listId));
+        if (force) qs.set("refresh", "1");
+        const queryStr = qs.toString();
+        const res = await apiJson(
+          `/api/library/opac/mylists${queryStr ? `?${queryStr}` : ""}`,
+        );
+        const resolvedId = String(res?.activeListId ?? targetId);
+        setClientMyListsCache(resolvedId, {
+          data: res,
+          fetchedAt: Date.now(),
+          expiresAt: Date.now() + MYLISTS_CLIENT_TTL_MS,
+        });
+        if (!listId || String(state.activeListId || "0") === String(listId) || String(state.activeListId || "0") === resolvedId) {
+          applyMyListsResponse(res);
+        }
+      } catch (error) {
+        if (isLibraryAuthError(error)) {
+          clientMyListsCache.clear();
+          clearLibrarySnapshot();
+          state.favorites = [];
+          state.favoriteIds = new Set();
+          state.favoritesLoaded = false;
+        }
+        if (!silent || !state.favoritesLoaded) {
+          state.favoritesErrorObj = error;
+          state.favoritesError = error?.message || "無法載入 OPAC 我的清單。";
+        }
+      } finally {
+        if (!silent) state.favoritesLoading = false;
       }
-    } catch (error) {
-      if (isLibraryAuthError(error)) {
-        clientMyListsCache.clear();
-        clearLibrarySnapshot();
-        state.favorites = [];
-        state.favoriteIds = new Set();
-        state.favoritesLoaded = false;
-      }
-      if (!silent || !state.favoritesLoaded) {
-        state.favoritesErrorObj = error;
-        state.favoritesError = error?.message || "無法載入 OPAC 我的清單。";
-      }
-    } finally {
-      if (!silent) state.favoritesLoading = false;
+    })();
+    if (silent) {
+      myListsSilentInFlight.set(targetId, task);
+      task.finally(() => myListsSilentInFlight.delete(targetId));
     }
+    return task;
   }
 
   function isLibraryAuthError(error) {
@@ -1088,12 +1137,16 @@
     }
   }
 
+  let dbRequestSeq = 0;
+  let calRequestSeq = 0;
+
   async function runDatabasesLoad({
     q = state.dbKeyword,
     filterIdx = state.dbFilterIdx,
     silent = false,
   } = {}) {
     if (silent && state.dbLoading) return;
+    const reqSeq = silent ? dbRequestSeq : ++dbRequestSeq;
     if (!silent) {
       state.dbKeyword = q;
       state.dbDraftKeyword = q;
@@ -1113,18 +1166,21 @@
         }
       }
       const res = await apiJson(`/api/library/databases?${params}`);
+      if (reqSeq !== dbRequestSeq) return;
       if (!silent || (!state.dbKeyword && state.dbFilterIdx === filterIdx)) {
         state.dbData = res;
         state.dbError = "";
         scheduleLibrarySnapshotSave();
       }
     } catch (error) {
+      if (reqSeq !== dbRequestSeq) return;
       if (!silent || !state.dbData) {
         state.dbError = error?.message || "無法載入電子資料庫清單。";
       }
     } finally {
+      if (reqSeq !== dbRequestSeq) return;
       if (!silent) state.dbLoading = false;
-      if (!silent || (matchRoute(new URL(location.href)) || {}).name === "resources") {
+      if (!silent || lastRouteName === "resources") {
         render();
       }
     }
@@ -1137,6 +1193,7 @@
     silent = false,
   } = {}) {
     if (silent && state.calLoading) return;
+    const reqSeq = silent ? calRequestSeq : ++calRequestSeq;
     if (!silent) {
       state.calYear = year;
       state.calMonth = month;
@@ -1152,6 +1209,7 @@
         ...(force ? { refresh: "1" } : {}),
       });
       const res = await apiJson(`/api/library/rooms/carrel/availability?${qs}`);
+      if (reqSeq !== calRequestSeq) return;
       if (!silent || (state.calYear === year && state.calMonth === month)) {
         state.calData = res;
         state.calError = "";
@@ -1169,12 +1227,14 @@
         scheduleLibrarySnapshotSave();
       }
     } catch (error) {
+      if (reqSeq !== calRequestSeq) return;
       if (!silent || !state.calData) {
         state.calError = error?.message || "無法載入研究小間可預約日期。";
       }
     } finally {
+      if (reqSeq !== calRequestSeq) return;
       if (!silent) state.calLoading = false;
-      if (!silent || (matchRoute(new URL(location.href)) || {}).name === "rooms") {
+      if (!silent || lastRouteName === "rooms") {
         render();
       }
     }
@@ -2450,7 +2510,10 @@
     );
   }
 
+  let bookModalSeq = 0;
+
   function openBookModal(item) {
+    const reqSeq = ++bookModalSeq;
     lastFocused = document.activeElement;
     const dialog = modalEl.querySelector("#libDialog");
 
@@ -2494,10 +2557,11 @@
 
     fetchBookDetail(item.detailPath)
       .then((detail) => {
-        if (modalEl.hidden) return;
+        if (modalEl.hidden || reqSeq !== bookModalSeq) return;
         renderBookModalSuccess(dialog, detail, item, onPickSubject);
       })
       .catch((err) => {
+        if (modalEl.hidden || reqSeq !== bookModalSeq) return;
         const body = dialog.querySelector(".dialog-body");
         if (!body) return;
         body.replaceChildren(
@@ -3604,7 +3668,12 @@
       );
     };
 
+    let filterDebounceTimer = 0;
     const syncFavoritesFilterDom = () => {
+      if (filterDebounceTimer) {
+        clearTimeout(filterDebounceTimer);
+        filterDebounceTimer = 0;
+      }
       if (filterClearBtn) filterClearBtn.hidden = !state.favoritesQuery;
       filterResultsHost.replaceChildren(renderFavoritesResultsBody());
     };
@@ -3617,7 +3686,18 @@
       value: state.favoritesQuery,
       oninput: (e) => {
         state.favoritesQuery = e.target.value;
-        syncFavoritesFilterDom();
+        if (filterClearBtn) filterClearBtn.hidden = !state.favoritesQuery;
+        if (filterDebounceTimer) clearTimeout(filterDebounceTimer);
+        if (!state.favoritesQuery) {
+          syncFavoritesFilterDom();
+          return;
+        }
+        filterDebounceTimer = setTimeout(() => {
+          filterDebounceTimer = 0;
+          if (filterResultsHost.isConnected) {
+            filterResultsHost.replaceChildren(renderFavoritesResultsBody());
+          }
+        }, 90);
       },
       "aria-label": "篩選清單書籍",
     });
@@ -4256,13 +4336,17 @@
         },
       });
 
+      const activeScopeLabel =
+        data.scope && data.scope !== "ALL"
+          ? SCOPES.find(([val]) => val === data.scope)?.[1] || ""
+          : "";
       const headingText = data.preset
         ? data.preset === "SMNEW"
           ? "三民總館新進館藏"
           : "民生分館新進館藏"
         : data.query
           ? "搜尋結果"
-          : "全部館藏";
+          : activeScopeLabel || "全部館藏";
 
       const hasActiveFilters =
         Boolean(data.query) ||
@@ -5202,7 +5286,7 @@
         h("div", { class: "field" }, h("label", { for: "carrelRole" }, "身份別"), roleSelect),
         h("div", { class: "field" }, h("label", { for: "carrelDept" }, "所屬單位"), deptInput),
         h("div", { class: "field" }, h("label", { for: "carrelPhone" }, "聯絡電話"), phoneInput),
-        h("div", { class: "field" }, h("label", { for: "carrelEmail" }, "電子郵件"), emailInput),
+        h("div", { class: "field wide" }, h("label", { for: "carrelEmail" }, "電子郵件"), emailInput),
         h("div", { class: "field wide" }, h("label", { for: "carrelAltEmail" }, "備用電子郵件"), altEmailInput),
       ),
       defaults.rules?.length
@@ -5662,10 +5746,18 @@
     }
   }
 
+  let catalogObservedSentinel = null;
+
   function setupCatalogInfiniteObserver() {
-    disconnectCatalogObserver();
     const sentinel = document.getElementById("catalogLoadSentinel");
-    if (!sentinel || !catalogHasMore()) return;
+    if (!sentinel || !catalogHasMore()) {
+      catalogObservedSentinel = null;
+      disconnectCatalogObserver();
+      return;
+    }
+    if (catalogSentinelObserver && catalogObservedSentinel === sentinel) return;
+    disconnectCatalogObserver();
+    catalogObservedSentinel = sentinel;
     if (typeof IntersectionObserver === "function") {
       catalogSentinelObserver = new IntersectionObserver(
         (entries) => {
@@ -5778,11 +5870,10 @@
   window.addEventListener(
     "scroll",
     () => {
-      if (catalogScrollRaf) return;
+      if (lastRouteName !== "catalog" || catalogScrollRaf) return;
       catalogScrollRaf = requestAnimationFrame(() => {
         catalogScrollRaf = 0;
-        const route = matchRoute(new URL(location.href)) || { name: "home" };
-        if (route.name === "catalog") maybeLoadMoreFromViewport();
+        if (lastRouteName === "catalog") maybeLoadMoreFromViewport();
       });
     },
     { passive: true },

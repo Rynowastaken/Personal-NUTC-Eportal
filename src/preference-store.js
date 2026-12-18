@@ -27,6 +27,7 @@ export class PreferenceStore {
       profile: null,
       updatedAt: null,
     };
+    this.writeQueue = Promise.resolve();
   }
 
   async init() {
@@ -58,23 +59,32 @@ export class PreferenceStore {
       });
     }
 
-    this.value = {
-      profile,
-      updatedAt: new Date().toISOString(),
-    };
+    const pending = this.writeQueue.then(async () => {
+      const next = {
+        profile,
+        updatedAt: new Date().toISOString(),
+      };
+      const temp = `${FILE}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(temp, JSON.stringify(next, null, 2) + "\n", {
+        mode: 0o600,
+      });
+      try {
+        await fs.rename(temp, FILE);
+      } catch (error) {
+        await fs.rm(temp, { force: true }).catch(() => {});
+        throw error;
+      }
 
-    const temp = `${FILE}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(this.value, null, 2) + "\n", {
-      mode: 0o600,
+      try {
+        await fs.chmod(FILE, 0o600);
+      } catch {
+        // Best effort on platforms without POSIX permissions.
+      }
+
+      this.value = next;
+      return this.get();
     });
-    await fs.rename(temp, FILE);
-
-    try {
-      await fs.chmod(FILE, 0o600);
-    } catch {
-      // Best effort on platforms without POSIX permissions.
-    }
-
-    return this.get();
+    this.writeQueue = pending.catch(() => {});
+    return pending;
   }
 }

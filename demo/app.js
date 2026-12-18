@@ -46,13 +46,21 @@
     ["11:10", "12:00"], ["13:25", "14:15"], ["14:20", "15:10"],
     ["15:20", "16:10"], ["16:15", "17:05"],
   ];
+  const EVENING_PERIODS = [
+    ["18:25", "19:15"], ["19:20", "20:10"],
+    ["20:20", "21:10"], ["21:15", "22:05"],
+  ];
   const WEEKDAY = ["日", "一", "二", "三", "四", "五", "六"];
   const DAY_COURSES = COURSES;
   const EVENING_COURSES = Object.freeze({
-    "0-5": ["應用外語", "2101 · 模擬教師"],
-    "1-5": ["資料庫系統", "2303 · 模擬教室"],
-    "2-6": ["程式設計", "2105 · 模擬課程"],
-    "3-6": ["財務管理", "2301 · 模擬課程"],
+    "0-0": ["應用外語", "2101 · 模擬教師"],
+    "0-1": ["商業溝通", "2101 · 模擬教師"],
+    "1-0": ["資料庫系統", "2303 · 模擬教室"],
+    "1-1": ["資料庫實習", "2303 · 模擬教室"],
+    "2-1": ["程式設計", "2105 · 模擬課程"],
+    "2-2": ["程式設計", "2105 · 模擬課程"],
+    "3-1": ["財務管理", "2301 · 模擬課程"],
+    "3-2": ["財務管理", "2301 · 模擬課程"],
   });
   const WEEKEND_COURSES = Object.freeze({
     "0-2": ["行銷管理", "2501 · 假日班範例"],
@@ -350,7 +358,8 @@
     }
     thead.append(headRow);
     const tbody = document.createElement("tbody");
-    PERIODS.forEach(([start, end], period) => {
+    const activePeriods = academicProgram === "evening" ? EVENING_PERIODS : PERIODS;
+    activePeriods.forEach(([start, end], period) => {
       const tr = document.createElement("tr");
       const th = document.createElement("th");
       th.scope = "row";
@@ -384,8 +393,9 @@
     const blocks = Object.entries(COURSES).map(([key, [name, detail]]) => {
       const [day, period] = key.split("-").map(Number);
       const [room = "", teacher = ""] = String(detail).split(" · ");
+      const slot = activePeriods[period] || PERIODS[0];
       return { dayIndex: day + offset, name, room, teacher,
-        startTime: PERIODS[period][0], endTime: PERIODS[period][1] };
+        startTime: slot[0], endTime: slot[1] };
     });
     document.dispatchEvent(new CustomEvent("nutc:schedule", { detail: { blocks, today: dayIndex } }));
     document.dispatchEvent(new CustomEvent("nutc:absences", { detail: { total: 1, summary: { 事假: 1 } } }));

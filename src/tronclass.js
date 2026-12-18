@@ -5,6 +5,7 @@
 // resulting TronClass cookies. The rebuilt pages under /tronclass then call
 // TronClass's JSON API through this relay, including the exam-taking calls
 // that save and submit answers.
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -118,13 +119,26 @@ async function loadJar() {
   }
 }
 
+let jarWriteQueue = Promise.resolve();
+
 async function saveJar() {
-  await fs.mkdir(path.dirname(SESSION_FILE), { recursive: true });
-  const temp = `${SESSION_FILE}.tmp`;
-  await fs.writeFile(temp, JSON.stringify({ savedAt: new Date().toISOString(), cookies: jar }), {
-    mode: 0o600,
+  const pending = jarWriteQueue.then(async () => {
+    await fs.mkdir(path.dirname(SESSION_FILE), { recursive: true });
+    const temp = `${SESSION_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    await fs.writeFile(
+      temp,
+      JSON.stringify({ savedAt: new Date().toISOString(), cookies: jar }),
+      { mode: 0o600 },
+    );
+    try {
+      await fs.rename(temp, SESSION_FILE);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => {});
+      throw error;
+    }
   });
-  await fs.rename(temp, SESSION_FILE);
+  jarWriteQueue = pending.catch(() => {});
+  return pending;
 }
 
 export async function clearTronclassSession() {
@@ -137,7 +151,8 @@ export async function clearTronclassSession() {
 // ---------------------------------------------------------------------------
 // Upstream requests
 
-async function upstream(url, { method = "GET", headers = {}, body } = {}) {
+async function upstream(url, { method = "GET", headers = {}, body, persist = true } = {}) {
+  const cookie = cookieHeader(url);
   const response = await fetch(url, {
     method,
     redirect: "manual",
@@ -145,12 +160,12 @@ async function upstream(url, { method = "GET", headers = {}, body } = {}) {
       "User-Agent": USER_AGENT,
       "Accept-Language": "zh-TW,zh;q=0.9",
       ...headers,
-      ...(cookieHeader(url) ? { Cookie: cookieHeader(url) } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
     },
     body,
     signal: AbortSignal.timeout(30_000),
   });
-  if (storeCookies(response, url)) await saveJar().catch(() => {});
+  if (storeCookies(response, url) && persist) await saveJar().catch(() => {});
   return response;
 }
 
@@ -174,6 +189,7 @@ async function followHandoff(handoff) {
     const response = await upstream(current, {
       method,
       body,
+      persist: false,
       headers: {
         Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
         ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),

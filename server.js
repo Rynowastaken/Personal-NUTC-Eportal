@@ -4,6 +4,7 @@ import fsp from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { EPORTAL_ORIGIN, publicModules } from "./src/eportal.js";
 import {
@@ -173,15 +174,40 @@ function sendPng(res, body) {
   res.end(body);
 }
 
-function sendBinaryImage(res, image) {
-  res.writeHead(200, {
+function sendBinaryImage(res, req, image) {
+  const etag = image.updatedAt
+    ? '"' +
+      crypto
+        .createHash("sha256")
+        .update(`${image.contentType}:${image.updatedAt}`)
+        .digest("base64url")
+        .slice(0, 22) +
+      '"'
+    : "";
+  const requestUrl = req.url
+    ? new URL(req.url, `http://${req.headers?.host || "localhost"}`)
+    : null;
+  const versionMatches =
+    Boolean(image.updatedAt) &&
+    requestUrl?.searchParams.get("v") === image.updatedAt;
+  const headers = {
     "Content-Type": image.contentType,
-    "Content-Length": image.body.length,
-    "Cache-Control": "private, max-age=300",
+    "Cache-Control": versionMatches
+      ? "private, max-age=31536000, immutable"
+      : "private, max-age=300",
+    ...(etag ? { ETag: etag } : {}),
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-  });
-  res.end(image.body);
+  };
+  if (etag && req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  headers["Content-Length"] = image.body.length;
+  res.writeHead(200, headers);
+  if (req.method === "HEAD") res.end();
+  else res.end(image.body);
 }
 
 async function readJsonBody(req, limit = 64 * 1024) {
@@ -294,6 +320,19 @@ function contentType(filePath) {
   }
 }
 
+const COMPRESSIBLE_EXTENSIONS = new Set([
+  ".html",
+  ".js",
+  ".css",
+  ".svg",
+  ".json",
+]);
+
+function acceptsGzip(req) {
+  const encoding = String(req.headers?.["accept-encoding"] || "");
+  return /\bgzip\b/i.test(encoding);
+}
+
 async function loadStaticAsset(resolved, relative) {
   const cached = staticAssetCache.get(resolved);
   if (cached) return cached;
@@ -303,14 +342,23 @@ async function loadStaticAsset(resolved, relative) {
   const body = extension === ".html"
     ? Buffer.from(stampHtmlAssetRevision(raw.toString("utf8"), serverInstanceId))
     : raw;
+  const baseEtag = crypto
+    .createHash("sha256")
+    .update(body)
+    .digest("base64url")
+    .slice(0, 22);
+  const gzip =
+    COMPRESSIBLE_EXTENSIONS.has(extension) && body.length >= 1024
+      ? zlib.gzipSync(body)
+      : null;
+  const useGzip = gzip && gzip.length < body.length;
   const asset = {
     body,
+    gzip: useGzip ? gzip : null,
     contentType: contentType(resolved),
     cacheControl: staticCacheControl(relative, extension),
-    etag:
-      '"' +
-      crypto.createHash("sha256").update(body).digest("base64url").slice(0, 22) +
-      '"',
+    etag: `"${baseEtag}"`,
+    gzipEtag: useGzip ? `"${baseEtag}-gz"` : null,
   };
 
   staticAssetCache.set(resolved, asset);
@@ -324,7 +372,7 @@ const DEFAULT_CSP =
 const TRONCLASS_CSP =
   "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.youtube.com https://s.ytimg.com; img-src 'self' data: blob: https://i.ytimg.com; connect-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; base-uri 'none'; frame-ancestors 'none'";
 
-async function serveStatic(req, res, pathname, { csp = DEFAULT_CSP } = {}) {
+async function serveStatic(req, res, pathname, { csp = DEFAULT_CSP, requestUrl: providedRequestUrl = null } = {}) {
   const relative =
     pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const resolved = path.resolve(publicDir, relative);
@@ -339,24 +387,34 @@ async function serveStatic(req, res, pathname, { csp = DEFAULT_CSP } = {}) {
 
   try {
     const asset = await loadStaticAsset(resolved, relative);
-    const requestUrl = new URL(
-      req.url || "/",
-      `http://${req.headers?.host || "localhost"}`,
-    );
-    if (shouldTriggerAutoUpdateForPage(req, requestUrl, relative)) {
-      void triggerAutoUpdateCheck({ force: true });
+    if (
+      autoUpdateEnabled &&
+      req.method === "GET" &&
+      AUTO_UPDATE_DOCUMENT_PAGES.has(relative)
+    ) {
+      const requestUrl =
+        providedRequestUrl ||
+        new URL(req.url || "/", `http://${req.headers?.host || "localhost"}`);
+      if (shouldTriggerAutoUpdateForPage(req, requestUrl, relative)) {
+        void triggerAutoUpdateCheck({ force: true });
+      }
     }
+    const useGzip = Boolean(asset.gzip && acceptsGzip(req));
+    const etag = useGzip ? asset.gzipEtag : asset.etag;
+    const payload = useGzip ? asset.gzip : asset.body;
     const headers = {
       "Content-Type": asset.contentType,
-      "Content-Length": asset.body.length,
+      "Content-Length": payload.length,
       "Cache-Control": asset.cacheControl,
-      ETag: asset.etag,
+      ETag: etag,
+      ...(asset.gzip ? { Vary: "Accept-Encoding" } : {}),
+      ...(useGzip ? { "Content-Encoding": "gzip" } : {}),
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
       "Content-Security-Policy": csp,
     };
 
-    if (req.headers["if-none-match"] === asset.etag) {
+    if (req.headers["if-none-match"] === etag) {
       delete headers["Content-Length"];
       res.writeHead(304, headers);
       res.end();
@@ -365,7 +423,7 @@ async function serveStatic(req, res, pathname, { csp = DEFAULT_CSP } = {}) {
 
     res.writeHead(200, headers);
     if (req.method === "HEAD") res.end();
-    else res.end(asset.body);
+    else res.end(payload);
   } catch {
     sendError(res, 404, "Not found.");
   }
@@ -519,6 +577,15 @@ async function buildModuleLaunch(moduleId, onProgress, { target = "" } = {}) {
   );
 }
 
+const MAX_LAUNCH_JOBS = 32;
+
+function deleteLaunchJob(id) {
+  const job = launchJobs.get(id);
+  if (!job) return;
+  if (job.expiry) clearTimeout(job.expiry);
+  launchJobs.delete(id);
+}
+
 function startModuleLaunchJob(moduleId, { target = "" } = {}) {
   const module = moduleForLaunch(moduleId);
   if (!module) {
@@ -549,12 +616,19 @@ function startModuleLaunchJob(moduleId, { target = "" } = {}) {
     error: null,
   };
 
+  while (launchJobs.size >= MAX_LAUNCH_JOBS) {
+    const oldestId = launchJobs.keys().next().value;
+    if (oldestId === undefined) break;
+    deleteLaunchJob(oldestId);
+  }
+
   launchJobs.set(id, job);
 
   const expiry = setTimeout(() => {
-    launchJobs.delete(id);
+    deleteLaunchJob(id);
   }, launchJobTtlMs);
   expiry.unref?.();
+  job.expiry = expiry;
 
   void (async () => {
     try {
@@ -1058,7 +1132,7 @@ const server = http.createServer(async (req, res) => {
         )[0];
         const calendar = await getWeekCalendar(
           new Date(`${weekStart}T12:00:00Z`),
-          dashboardPreferenceStore.get().academicProgram,
+          dashboardPreferenceStore.academicProgram(),
         );
         sendJson(res, 200, { ...schedule, calendar });
       } catch (error) {
@@ -1485,7 +1559,7 @@ const server = http.createServer(async (req, res) => {
         sendError(res, 404, "Account picture not configured.");
         return;
       }
-      sendBinaryImage(res, image);
+      sendBinaryImage(res, req, image);
       return;
     }
 
@@ -1498,7 +1572,7 @@ const server = http.createServer(async (req, res) => {
         sendError(res, 404, "Background not configured.");
         return;
       }
-      sendBinaryImage(res, image);
+      sendBinaryImage(res, req, image);
       return;
     }
 
@@ -1682,9 +1756,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const handoff = job.result;
-      res.once("finish", () => {
-        launchJobs.delete(job.id);
-      });
+      deleteLaunchJob(job.id);
 
       if (handoff.type === "get") {
         redirect(res, handoff.url);
@@ -1696,7 +1768,6 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      launchJobs.delete(job.id);
       sendError(res, 502, "Unsupported launch handoff type.");
       return;
     }

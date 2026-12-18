@@ -2,9 +2,10 @@
   "use strict";
 
   const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
   function reduced() {
-    return window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    return Boolean(reducedMotionQuery?.matches);
   }
 
   function play(element, keyframes, options = {}) {

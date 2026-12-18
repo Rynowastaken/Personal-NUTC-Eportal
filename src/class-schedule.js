@@ -53,12 +53,14 @@ export async function readSchedule(page, { timeoutMs = 12_000 } = {}) {
   );
 
   const parsed = await page.evaluate(() => {
-    const clean = (value) => {
-      const element = document.createElement("div");
-      element.innerHTML = String(value ?? "");
-      return String(element.textContent || "")
+    const decoder = document.createElement("div");
+    const cleanText = (value) =>
+      String(value ?? "")
         .replace(/\s+/g, " ")
         .trim();
+    const clean = (value) => {
+      decoder.innerHTML = String(value ?? "");
+      return cleanText(decoder.textContent);
     };
 
     const source = globalThis.g_ClsTime || {};
@@ -97,18 +99,18 @@ export async function readSchedule(page, { timeoutMs = 12_000 } = {}) {
     }
 
     const selectedLabels = [...document.querySelectorAll("select option:checked")]
-      .map((option) => clean(option.textContent))
+      .map((option) => cleanText(option.textContent))
       .filter(Boolean)
       .filter((label) => /學年|學期|上學期|下學期/.test(label))
       .slice(0, 2);
 
     const tabLabel = [...document.querySelectorAll(".TabPaneBox")]
-      .map((node) => clean(node.textContent))
+      .map((node) => cleanText(node.textContent))
       .find((text) => /^\d{2,3}年\([上下]\)/.test(text));
     const termMatch = tabLabel?.match(/^(\d{2,3}年\([上下]\))/);
 
     const courseHeader = [...document.querySelectorAll("table")].find((table) => {
-      const text = clean(table.textContent);
+      const text = cleanText(table.textContent);
       return /上課時間\/教室/.test(text) && /上課教師/.test(text) && /學分/.test(text);
     });
     const courses = [];
@@ -117,12 +119,12 @@ export async function readSchedule(page, { timeoutMs = 12_000 } = {}) {
       for (const row of courseHeader.querySelectorAll("tr")) {
         const cells = [...row.querySelectorAll("td")];
         if (cells.length < 8) continue;
-        const values = cells.map((cell) => clean(cell.textContent));
+        const values = cells.map((cell) => cleanText(cell.textContent));
         const action = row.querySelector("[onclick*='course_detail']");
         const match = action?.getAttribute("onclick")?.match(/course_detail\((\d+)\)/);
         if (!match) continue;
 
-        const creditParts = values[6].split("/").map(clean);
+        const creditParts = values[6].split("/").map(cleanText);
         courses.push({
           ccid: Number(match[1]),
           className: values[1],

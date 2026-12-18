@@ -711,6 +711,9 @@ dialog::backdrop {
   color: var(--primary);
 }
 
+.settings-card:not([open]) {
+  overflow: hidden;
+}
 .settings-card::details-content {
   interpolate-size: allow-keywords;
   contain: layout;
@@ -718,10 +721,12 @@ dialog::backdrop {
 .settings-card:not([open])::details-content {
   block-size: 0;
   overflow: clip;
+  visibility: hidden;
 }
 .settings-card[open]::details-content {
   block-size: auto;
   overflow: visible;
+  visibility: visible;
 }
 @media (prefers-reduced-motion: no-preference) {
   .settings-card::details-content {

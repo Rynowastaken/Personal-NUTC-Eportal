@@ -331,7 +331,10 @@ async function bridgeApi(path, options = {}) {
   return data;
 }
 
+let imageLoadToken = 0;
+
 function disposeImages() {
+  imageLoadToken += 1;
   for (const url of objectUrls) URL.revokeObjectURL(url);
   objectUrls.clear();
   imageList.replaceChildren();
@@ -339,9 +342,12 @@ function disposeImages() {
 
 async function loadImages(images, inline = false) {
   disposeImages();
+  const token = imageLoadToken;
+  const items = images || [];
+  if (!items.length) return;
 
-  for (const item of images || []) {
-    try {
+  const settled = await Promise.allSettled(
+    items.map(async (item) => {
       const response = await fetch(
         `/api/login-bridge/image/${encodeURIComponent(item.key)}`,
         {
@@ -350,30 +356,42 @@ async function loadImages(images, inline = false) {
           headers: authHeaders(),
         },
       );
-
-      if (!response.ok) continue;
-
+      if (!response.ok) return null;
       const blob = await response.blob();
+      if (token !== imageLoadToken) return null;
       const url = URL.createObjectURL(blob);
-      objectUrls.add(url);
+      return { item, url };
+    }),
+  );
 
-      const image = document.createElement("img");
-      image.className = inline
-        ? "h-10 w-auto max-w-[104px] rounded-[4px] border border-white/[.12] bg-white p-1 object-contain shadow-sm"
-        : "max-h-40 max-w-full rounded-[5px] border border-white/[.12] bg-white p-1 object-contain shadow-sm";
-      image.src = url;
-      image.alt = item.alt || "ePortal verification image";
-      image.width = item.width || 0;
-      image.height = item.height || 0;
-      imageList.append(image);
-      void motion?.enter?.(image, {
-        duration: 240,
-        y: 6,
-        scale: 0.985,
-      });
-    } catch {
-      // Optional image; form controls remain usable without it.
+  if (token !== imageLoadToken) {
+    for (const entry of settled) {
+      if (entry.status === "fulfilled" && entry.value?.url) {
+        URL.revokeObjectURL(entry.value.url);
+      }
     }
+    return;
+  }
+
+  for (const entry of settled) {
+    if (entry.status !== "fulfilled" || !entry.value) continue;
+    const { item, url } = entry.value;
+    objectUrls.add(url);
+
+    const image = document.createElement("img");
+    image.className = inline
+      ? "h-10 w-auto max-w-[104px] rounded-[4px] border border-white/[.12] bg-white p-1 object-contain shadow-sm"
+      : "max-h-40 max-w-full rounded-[5px] border border-white/[.12] bg-white p-1 object-contain shadow-sm";
+    image.src = url;
+    image.alt = item.alt || "ePortal verification image";
+    image.width = item.width || 0;
+    image.height = item.height || 0;
+    imageList.append(image);
+    void motion?.enter?.(image, {
+      duration: 240,
+      y: 6,
+      scale: 0.985,
+    });
   }
 }
 

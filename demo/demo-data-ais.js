@@ -487,6 +487,7 @@ function buildOverview() {
       },
       items: [
         { course: "演算法導論", className: "資管三甲", teacher: "林柏叡", status: "遲到 · 第 1 節（範例）" },
+        { course: "資料庫系統", className: "資管三甲", teacher: "張庭瑋", status: "事假 · 已核准 1 節（範例）" },
         { course: "職場專業英文", className: "資管三甲", teacher: "陳以安", status: "公假 · 已核准 1 節（範例）" },
       ],
     },

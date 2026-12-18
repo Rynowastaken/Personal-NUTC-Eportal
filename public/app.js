@@ -243,9 +243,9 @@ async function handleAisSessionExpiry() {
   }
 }
 
-function renderIcons() {
+function renderIcons(root = document) {
   if (window.lucide) {
-    window.lucide.createIcons();
+    window.lucide.createIcons({ root: root || document });
   }
 }
 
@@ -301,9 +301,12 @@ async function saveServerAccountProfile({
   return data.account;
 }
 
-async function loadServerAccountProfile() {
+async function loadServerAccountProfile(prefetchedPreferences) {
   try {
-    const preferences = await api("/api/preferences");
+    const preferences =
+      prefetchedPreferences === undefined
+        ? await api("/api/preferences")
+        : prefetchedPreferences;
     currentHitokotoSettings = normalizeHitokotoSettings(preferences.hitokoto);
     currentAcademicProgram = ["day", "evening", "weekend"].includes(
       preferences.academicProgram,
@@ -549,12 +552,15 @@ settingsCardFeatures?.addEventListener("toggle", () => {
   }
 });
 
-function syncSettingsSummaries() {
+function syncSettingsSummaries(precomputedPalette = null) {
   if (stagedThemeSettings) {
     const scheme = window.NutcTheme?.schemes?.().find(
       (entry) => entry.id === stagedThemeSettings.colorScheme,
     );
-    const palette = window.NutcTheme?.previewSettings?.(stagedThemeSettings) || [];
+    const palette =
+      precomputedPalette ||
+      window.NutcTheme?.previewSettings?.(stagedThemeSettings) ||
+      [];
     if (settingsSummaryThemeName && scheme) {
       settingsSummaryThemeName.textContent = scheme.name;
     }
@@ -579,13 +585,15 @@ function syncSettingsSummaries() {
   }
 }
 
-function syncSchemeButtonSwatches(button) {
+function syncSchemeButtonSwatches(button, precomputedPalette = null) {
   const swatch = button.querySelector("[data-scheme-swatch]");
   if (!swatch || !stagedThemeSettings) return;
-  const schemePalette = window.NutcTheme.previewSettings({
-    ...stagedThemeSettings,
-    colorScheme: button.dataset.themeScheme,
-  });
+  const schemePalette =
+    precomputedPalette ||
+    window.NutcTheme.previewSettings({
+      ...stagedThemeSettings,
+      colorScheme: button.dataset.themeScheme,
+    });
   const primaryColor = schemePalette[0] || "";
   const secondaryColor = schemePalette[1] || schemePalette[2] || primaryColor;
   swatch.style.background = `linear-gradient(180deg, ${primaryColor} 50%, ${secondaryColor} 50%)`;
@@ -597,12 +605,17 @@ function renderThemePreview({ animate = false } = {}) {
   const palette =
     window.NutcTheme.previewSettings(stagedThemeSettings);
 
-  themePreview.replaceChildren();
-
-  for (const color of palette) {
-    const swatch = document.createElement("span");
-    swatch.style.backgroundColor = color;
-    themePreview.append(swatch);
+  if (themePreview.children.length !== palette.length) {
+    themePreview.replaceChildren();
+    for (const color of palette) {
+      const swatch = document.createElement("span");
+      swatch.style.backgroundColor = color;
+      themePreview.append(swatch);
+    }
+  } else {
+    for (let i = 0; i < palette.length; i += 1) {
+      themePreview.children[i].style.backgroundColor = palette[i];
+    }
   }
 
   if (animate) {
@@ -647,9 +660,9 @@ function renderThemePreview({ animate = false } = {}) {
       stagedThemeSettings.colorScheme;
 
     button.setAttribute("aria-checked", String(selected));
-    syncSchemeButtonSwatches(button);
+    syncSchemeButtonSwatches(button, selected ? palette : null);
   }
-  syncSettingsSummaries();
+  syncSettingsSummaries(palette);
 }
 
 function renderThemeSchemes() {
@@ -867,9 +880,6 @@ document.addEventListener("pointerdown", (event) => {
   if (!hitokotoLanguageDropdown.contains(event.target)) {
     setHitokotoLanguageMenuOpen(false);
   }
-});
-themeDialog.addEventListener("close", () => {
-  setHitokotoLanguageMenuOpen(false);
 });
 
 function renderHitokotoSettings() {
@@ -1156,23 +1166,23 @@ function setServerStatus(status) {
   serverLogoutAction.classList.toggle("flex", canLogout);
 }
 
-function taipeiNowParts() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Taipei",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
+const TAIPEI_NOW_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Taipei",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
 
-  return Object.fromEntries(
-    parts
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, part.value]),
-  );
+function taipeiNowParts() {
+  const result = {};
+  for (const part of TAIPEI_NOW_FORMATTER.formatToParts(new Date())) {
+    if (part.type !== "literal") result[part.type] = part.value;
+  }
+  return result;
 }
 
 function taipeiDayIndex() {
@@ -1398,9 +1408,10 @@ function renderScheduleGrid() {
   const dateKeys = hasCalendarWeek
     ? calendarDays.map((day) => day.date)
     : [];
+  const currentWeekDates = taipeiWeekDates();
   const weekDates = hasCalendarWeek
     ? dateKeys.map((date) => date.slice(5).replace("-", "/"))
-    : taipeiWeekDates();
+    : currentWeekDates;
   const calendarForDay = (dayIndex) =>
     hasCalendarWeek ? calendarDays[dayIndex] : null;
   const today = hasCalendarWeek
@@ -1409,7 +1420,7 @@ function renderScheduleGrid() {
   const scheduleHeading = document.querySelector("#scheduleHeading");
   if (scheduleHeading) {
     scheduleHeading.textContent =
-      weekDates[0] !== taipeiWeekDates()[0] ? "下週課表" : "本週課表";
+      weekDates[0] !== currentWeekDates[0] ? "下週課表" : "本週課表";
   }
   const nowMinutes = taipeiMinutesNow();
   const palette = window.NutcTheme?.palette?.() || ["#f0a8c8"];
@@ -1745,7 +1756,9 @@ function checkScheduleDateRollover() {
   if (classScheduleData) void loadClassSchedule();
 }
 
-window.setInterval(checkScheduleDateRollover, 60_000);
+window.setInterval(() => {
+  if (!document.hidden) checkScheduleDateRollover();
+}, 60_000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) checkScheduleDateRollover();
 });
@@ -2439,7 +2452,9 @@ function showLoadError(message) {
 }
 
 function setStatusButtonExpanded(expanded) {
-  serverStatusButton.dataset.statusExpanded = String(expanded);
+  const next = String(expanded);
+  if (serverStatusButton.dataset.statusExpanded === next) return;
+  serverStatusButton.dataset.statusExpanded = next;
 
   serverStatusButton.classList.toggle("gap-2", expanded);
   serverStatusButton.classList.toggle("px-2.5", expanded);
@@ -3249,8 +3264,13 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) void checkPortalWhenReturning();
 });
 
-window.addEventListener("nutc-theme-change", () => {
+let lastThemePaletteSignature = "";
+window.addEventListener("nutc-theme-change", (event) => {
   syncThemeMenu();
+  const nextPalette = event?.detail?.palette;
+  const signature = Array.isArray(nextPalette) ? nextPalette.join(",") : "";
+  if (signature && signature === lastThemePaletteSignature) return;
+  lastThemePaletteSignature = signature;
   if (modulesCache.length) renderModules(modulesCache, { animate: false });
   if (classScheduleData) renderScheduleGrid();
   if (absenceListData) renderAbsenceList();
@@ -3258,8 +3278,13 @@ window.addEventListener("nutc-theme-change", () => {
 });
 
 if (typeof ResizeObserver !== "undefined") {
+  let statusLayoutRaf = 0;
   const statusLayoutObserver = new ResizeObserver(() => {
-    updateStatusButtonExpansion();
+    if (statusLayoutRaf) return;
+    statusLayoutRaf = window.requestAnimationFrame(() => {
+      statusLayoutRaf = 0;
+      updateStatusButtonExpansion();
+    });
   });
   statusLayoutObserver.observe(portalHeader);
   statusLayoutObserver.observe(portalIdentity);
@@ -3268,16 +3293,6 @@ if (typeof ResizeObserver !== "undefined") {
 }
 
 (async () => {
-  await Promise.all([
-    window.NutcTheme.init(),
-    loadServerAccountProfile(),
-  ]);
-  applyAccountProfile();
-  void hitokotoWidget.applySettings(currentHitokotoSettings);
-  syncThemeMenu();
-  renderIcons();
-  updateStatusButtonExpansion();
-
   const loadingStartedAt = performance.now();
   const loadingTimer = window.setInterval(() => {
     if (!moduleLoadingElapsed?.isConnected) {
@@ -3334,6 +3349,22 @@ if (typeof ResizeObserver !== "undefined") {
   }
 
   void checkAutoServerUpdate();
+
+  const preferencesRequest = api("/api/preferences").catch(() => null);
+  const prefsReady = preferencesRequest.then((prefs) =>
+    Promise.all([
+      window.NutcTheme.init(prefs ?? undefined),
+      loadServerAccountProfile(prefs ?? undefined),
+    ]),
+  );
+
+  await prefsReady;
+  lastThemePaletteSignature = (window.NutcTheme?.palette?.() || []).join(",");
+  applyAccountProfile();
+  void hitokotoWidget.applySettings(currentHitokotoSettings);
+  syncThemeMenu();
+  renderIcons();
+  updateStatusButtonExpansion();
 
   const results = await Promise.allSettled([
     modulesRequest,

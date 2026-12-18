@@ -268,6 +268,8 @@ function getCachedMap(map, key) {
     map.delete(key);
     return null;
   }
+  map.delete(key);
+  map.set(key, entry);
   return entry.value;
 }
 
@@ -476,19 +478,30 @@ async function loadLibrarySessionFromDisk() {
   }
 }
 
+let librarySessionPersistQueue = Promise.resolve();
+
 async function persistLibrarySessionToDisk() {
-  await fs.mkdir(path.dirname(SESSION_FILE), { recursive: true, mode: 0o700 });
-  const temp = `${SESSION_FILE}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(
-    temp,
-    JSON.stringify({
-      savedAt: new Date().toISOString(),
-      cookies: jar,
-      links: sessionLinks,
-    }),
-    { mode: 0o600 },
-  );
-  await fs.rename(temp, SESSION_FILE);
+  const pending = librarySessionPersistQueue.then(async () => {
+    await fs.mkdir(path.dirname(SESSION_FILE), { recursive: true, mode: 0o700 });
+    const temp = `${SESSION_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    await fs.writeFile(
+      temp,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        cookies: jar,
+        links: sessionLinks,
+      }),
+      { mode: 0o600 },
+    );
+    try {
+      await fs.rename(temp, SESSION_FILE);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => {});
+      throw error;
+    }
+  });
+  librarySessionPersistQueue = pending.catch(() => {});
+  return pending;
 }
 
 function invalidateLibraryDataCaches() {
@@ -551,6 +564,7 @@ async function httpRequestWithCookies(
 
   let currentMethod = method;
   let currentBody = body;
+  let cookiesChanged = false;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const reqHeaders = {
@@ -571,15 +585,18 @@ async function httpRequestWithCookies(
       signal: AbortSignal.timeout(timeoutMs),
     });
 
-    if (useCookies) storeResponseCookies(res, current);
+    if (useCookies && storeResponseCookies(res, current)) {
+      cookiesChanged = true;
+    }
 
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const location = res.headers.get("location");
-      if (!location) return { response: res, finalUrl: current };
+      if (!location) return { response: res, finalUrl: current, cookiesChanged };
       const next = new URL(location, current);
       if (!isAllowedLibraryUrl(next, { allowHttpLib1 })) {
-        return { response: res, finalUrl: current, externalRedirect: next };
+        return { response: res, finalUrl: current, externalRedirect: next, cookiesChanged };
       }
+      void res.body?.cancel().catch(() => {});
       if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST")) {
         currentMethod = "GET";
         currentBody = undefined;
@@ -588,7 +605,7 @@ async function httpRequestWithCookies(
       continue;
     }
 
-    return { response: res, finalUrl: current };
+    return { response: res, finalUrl: current, cookiesChanged };
   }
 
   throw libraryError("Too many redirects from library server.", "LIBRARY_REDIRECT_LIMIT", 502);
@@ -793,7 +810,9 @@ async function fetchAuthenticatedLibraryPage(
     html = await first.response.text();
   }
 
-  await persistLibrarySessionToDisk().catch(() => {});
+  if (first.cookiesChanged) {
+    await persistLibrarySessionToDisk().catch(() => {});
+  }
   return { html, response: first.response, finalUrl: first.finalUrl };
 }
 
@@ -1100,6 +1119,7 @@ async function fetchOpacResultsStream(
         if (!location) break;
         const next = new URL(location, current);
         if (!isAllowedLibraryUrl(next)) break;
+        void response.body?.cancel().catch(() => {});
         current = next;
         continue;
       }
@@ -1110,6 +1130,7 @@ async function fetchOpacResultsStream(
       throw libraryError("Empty response from OPAC.", "LIBRARY_OPAC_UNAVAILABLE", 502);
     }
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       throw libraryError(
         `Catalog search failed with HTTP ${response.status}.`,
         "LIBRARY_OPAC_UNAVAILABLE",
@@ -1120,30 +1141,41 @@ async function fetchOpacResultsStream(
     let html = "";
     let availPromise = null;
     let resultsParsedEarly = false;
+    let earlyParsed = null;
 
     if (response.body && typeof response.body.getReader === "function") {
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
+      let scanTail = "";
       while (true) {
         const { done, value } = await reader.read();
-        if (value) html += decoder.decode(value, { stream: true });
+        let chunk = "";
+        if (value) {
+          chunk = decoder.decode(value, { stream: true });
+          html += chunk;
+        }
         if (done) {
           html += decoder.decode();
           break;
         }
-        if (!resultsParsedEarly && /<form\b[^>]*id="facetForm/i.test(html)) {
-          resultsParsedEarly = true;
-          const earlyParsed = parseOpacSearchResults(html, searchMeta);
-          const ids = earlyParsed.items.map((item) => item.id);
-          if (ids.length > 0) {
-            availPromise = prefetchCatalogAvailability(ids);
-          }
-          prefetchCatalogCovers(earlyParsed.items);
-          if (cachedFacets) {
-            abortedEarly = true;
-            await reader.cancel().catch(() => {});
-            controller.abort();
-            break;
+        if (!resultsParsedEarly) {
+          const probe = scanTail + chunk;
+          if (/<form\b[^>]*id="facetForm/i.test(probe)) {
+            resultsParsedEarly = true;
+            earlyParsed = parseOpacSearchResults(html, searchMeta);
+            const ids = earlyParsed.items.map((item) => item.id);
+            if (ids.length > 0) {
+              availPromise = prefetchCatalogAvailability(ids);
+            }
+            prefetchCatalogCovers(earlyParsed.items);
+            if (cachedFacets) {
+              abortedEarly = true;
+              await reader.cancel().catch(() => {});
+              controller.abort();
+              break;
+            }
+          } else {
+            scanTail = probe.slice(-64);
           }
         }
       }
@@ -1151,7 +1183,12 @@ async function fetchOpacResultsStream(
       html = await response.text();
     }
 
-    return { html, availPromise, finalUrl: current.toString() };
+    return {
+      html,
+      availPromise,
+      finalUrl: current.toString(),
+      earlyParsed: abortedEarly ? earlyParsed : null,
+    };
   } catch (error) {
     if (timedOut || (!abortedEarly && (error?.name === "TimeoutError" || error?.name === "AbortError"))) {
       throw libraryError("館藏系統回應逾時，請稍後再試。", "LIBRARY_OPAC_TIMEOUT", 504);
@@ -1173,12 +1210,17 @@ function fetchCatalogPage({
   if (existing) return existing;
 
   const promise = (async () => {
-    const { html, availPromise: earlyAvailPromise, finalUrl } = await fetchOpacResultsStream(
+    const {
+      html,
+      availPromise: earlyAvailPromise,
+      finalUrl,
+      earlyParsed,
+    } = await fetchOpacResultsStream(
       urlStr,
       { cachedFacets, searchMeta, timeoutMs: 25_000 },
     );
 
-    let parsed = parseOpacSearchResults(html, searchMeta);
+    let parsed = earlyParsed || parseOpacSearchResults(html, searchMeta);
     if (parsed.items.length === 0) {
       let singleTitleId = "";
       let singleDetailPath = "";
@@ -1399,6 +1441,8 @@ export async function searchLibraryCatalog({
   const entry = catalogCache.get(cacheKey);
   const now = Date.now();
   if (entry && now < entry.staleUntil) {
+    catalogCache.delete(cacheKey);
+    catalogCache.set(cacheKey, entry);
     const items = mergeCachedAvailabilityIntoItems(entry.value.items);
     const availabilityPending = items.some((it) => it.availableCount == null);
     const hydrated = { ...entry.value, items, availabilityPending };
@@ -2466,6 +2510,8 @@ function getCoverImageCache(key) {
     coverImageCache.delete(key);
     return null;
   }
+  coverImageCache.delete(key);
+  coverImageCache.set(key, entry);
   return entry;
 }
 
@@ -2641,7 +2687,7 @@ async function writeCoverDiskCache(cacheKey, contentType, buffer) {
   try {
     await fs.mkdir(COVER_CACHE_DIR, { recursive: true, mode: 0o700 });
     const filePath = coverDiskPath(cacheKey);
-    const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    const temp = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
     const payload = Buffer.concat([Buffer.from(`${contentType}\n`, "utf8"), buffer]);
     await fs.writeFile(temp, payload, { mode: 0o600 });
     await fs.rename(temp, filePath);
@@ -2690,6 +2736,7 @@ async function tryFetchCoverImageOnce(rawUrl, timeoutMs, signal) {
 
       if ([301, 302, 303, 307, 308].includes(res.status)) {
         const location = res.headers.get("location");
+        void res.body?.cancel().catch(() => {});
         if (!location) return { kind: "miss" };
         let next;
         try {
@@ -2704,16 +2751,24 @@ async function tryFetchCoverImageOnce(rawUrl, timeoutMs, signal) {
       }
 
       if (res.status === 429 || res.status >= 500) {
+        void res.body?.cancel().catch(() => {});
         return { kind: "transient" };
       }
-      if (!res.ok) return { kind: "miss" };
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        return { kind: "miss" };
+      }
 
       const contentType = String(res.headers.get("content-type") || "").toLowerCase();
       if (!contentType.startsWith("image/") || contentType.includes("svg")) {
+        void res.body?.cancel().catch(() => {});
         return { kind: "miss" };
       }
       const len = Number(res.headers.get("content-length") || 0);
-      if (len > MAX_COVER_BYTES) return { kind: "miss" };
+      if (len > MAX_COVER_BYTES) {
+        void res.body?.cancel().catch(() => {});
+        return { kind: "miss" };
+      }
 
       let buffer;
       try {

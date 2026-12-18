@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 
 const NATIONAL_CALENDAR_URL =
   "https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data";
@@ -7,16 +7,41 @@ const NATIONAL_CACHE_TTL_MS = 24 * 60 * 60_000;
 const FETCH_TIMEOUT_MS = 4_000;
 const yearlyCache = new Map();
 const pendingYears = new Map();
+let nutcOverridesCache = null;
+
+const TAIPEI_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Taipei",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 function taipeiDateKey(now) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Taipei",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
-  const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${fields.year}-${fields.month}-${fields.day}`;
+  const parts = TAIPEI_DATE_FORMATTER.formatToParts(now);
+  let year = "";
+  let month = "";
+  let day = "";
+  for (const part of parts) {
+    if (part.type === "year") year = part.value;
+    else if (part.type === "month") month = part.value;
+    else if (part.type === "day") day = part.value;
+  }
+  return `${year}-${month}-${day}`;
+}
+
+async function loadNutcOverrides() {
+  try {
+    const info = await stat(NUTC_CALENDAR_FILE);
+    if (nutcOverridesCache && nutcOverridesCache.mtimeMs === info.mtimeMs) {
+      return nutcOverridesCache.data;
+    }
+    const data = JSON.parse(await readFile(NUTC_CALENDAR_FILE, "utf8"));
+    nutcOverridesCache = { mtimeMs: info.mtimeMs, data };
+    return data;
+  } catch (error) {
+    console.warn("[calendar] NUTC overrides unavailable:", error?.message || error);
+    return nutcOverridesCache?.data || {};
+  }
 }
 
 export function taipeiWeekDateKeys(now = new Date()) {
@@ -168,21 +193,16 @@ export function resolveCalendarDay(date, nationalDay, academicCalendar, program 
 }
 
 export async function getWeekCalendar(now = new Date(), program = "day") {
-  const dates = taipeiWeekDateKeys(now);
-  const years = [...new Set(dates.map((date) => Number(date.slice(0, 4))))];
-  const nationalResults = await Promise.all(years.map((year) => nationalYear(year)));
-  const nationalByYear = new Map(years.map((year, index) => [year, nationalResults[index]]));
-
-  let academicCalendar = {};
-  try {
-    academicCalendar = JSON.parse(await readFile(NUTC_CALENDAR_FILE, "utf8"));
-  } catch (error) {
-    console.warn("[calendar] NUTC overrides unavailable:", error?.message || error);
-  }
-
   if (!["day", "evening", "weekend"].includes(program)) {
     throw new TypeError("Invalid academic program.");
   }
+  const dates = taipeiWeekDateKeys(now);
+  const years = [...new Set(dates.map((date) => Number(date.slice(0, 4))))];
+  const [nationalResults, academicCalendar] = await Promise.all([
+    Promise.all(years.map((year) => nationalYear(year))),
+    loadNutcOverrides(),
+  ]);
+  const nationalByYear = new Map(years.map((year, index) => [year, nationalResults[index]]));
   const days = dates.map((date) => {
     const national = nationalByYear.get(Number(date.slice(0, 4)))?.dates.get(date);
     return resolveCalendarDay(date, national, academicCalendar, program);

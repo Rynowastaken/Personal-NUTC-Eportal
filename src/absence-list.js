@@ -169,10 +169,10 @@ export async function readAbsences(page) {
       }
     }
 
-    const bodyText = clean(document.body?.innerText || "");
     const summaryLabels = ["曠課", "遲到", "早退", "公假", "事假", "病假", "喪假", "生理假", "婚假", "分娩假", "產前假"];
 
     if (!summaryTable) {
+      const bodyText = clean(document.body?.innerText || "");
       for (const label of summaryLabels) {
         const pattern = new RegExp(label + "\\s*[：:]?\\s*(\\d+)");
         const match = bodyText.match(pattern);

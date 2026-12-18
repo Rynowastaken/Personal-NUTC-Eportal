@@ -147,10 +147,17 @@
     send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   };
 
+  const iconTemplates = new Map();
   function icon(name) {
-    const span = document.createElement("span");
-    span.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.file}</svg>`;
-    return span.firstChild;
+    const key = ICONS[name] ? name : "file";
+    let tpl = iconTemplates.get(key);
+    if (!tpl) {
+      const span = document.createElement("span");
+      span.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[key]}</svg>`;
+      tpl = span.firstChild;
+      iconTemplates.set(key, tpl);
+    }
+    return tpl.cloneNode(true);
   }
 
   function spark() {
@@ -192,7 +199,7 @@
   let overviewData = null;
   let overviewAt = 0;
   let overviewPromise = null;
-  let overviewRefresh = null;
+  let overviewPromiseIsForced = false;
   let gradesSemester = null;
 
   async function getJson(url) {
@@ -220,20 +227,25 @@
     if (!force && overviewData && Date.now() - overviewAt < 5 * 60_000) {
       return Promise.resolve(overviewData);
     }
-    if (overviewPromise) return overviewPromise;
-    if (force) overviewRefresh = true;
+    if (overviewPromise && (!force || overviewPromiseIsForced)) {
+      return overviewPromise;
+    }
 
-    overviewPromise = getJson(`/api/ais/overview${force ? "?refresh=1" : ""}`)
+    overviewPromiseIsForced = force;
+    const request = getJson(`/api/ais/overview${force ? "?refresh=1" : ""}`)
       .then((data) => {
         overviewData = data;
         overviewAt = Date.now();
         return data;
       })
       .finally(() => {
-        overviewPromise = null;
-        overviewRefresh = null;
+        if (overviewPromise === request) {
+          overviewPromise = null;
+          overviewPromiseIsForced = false;
+        }
       });
-    return overviewPromise;
+    overviewPromise = request;
+    return request;
   }
 
   const announcementPages = new Map();
@@ -249,21 +261,37 @@
   // Dates and schedule helpers
 
   const WEEKDAY_INDEX = { Sun: 6, Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5 };
+  const WEEKDAY_FMT = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short" });
+  const CLOCK_FMT = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const TODAY_LABEL_FMT = new Intl.DateTimeFormat("zh-TW", {
+    timeZone: TZ,
+    month: "long",
+    day: "numeric",
+    weekday: "long",
+  });
+  const HOUR_FMT = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TZ,
+    hour: "2-digit",
+    hourCycle: "h23",
+  });
 
   function todayIndex() {
-    const label = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short" }).format(new Date());
+    const label = WEEKDAY_FMT.format(new Date());
     return WEEKDAY_INDEX[label] ?? 0;
   }
 
   function nowMinutes() {
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: TZ,
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(new Date());
-    const hour = Number(parts.find((part) => part.type === "hour")?.value || 0);
-    const minute = Number(parts.find((part) => part.type === "minute")?.value || 0);
+    let hour = 0;
+    let minute = 0;
+    for (const part of CLOCK_FMT.formatToParts(new Date())) {
+      if (part.type === "hour") hour = Number(part.value);
+      else if (part.type === "minute") minute = Number(part.value);
+    }
     return hour * 60 + minute;
   }
 
@@ -323,22 +351,11 @@
   }
 
   function todayLabel() {
-    return new Intl.DateTimeFormat("zh-TW", {
-      timeZone: TZ,
-      month: "long",
-      day: "numeric",
-      weekday: "long",
-    }).format(new Date());
+    return TODAY_LABEL_FMT.format(new Date());
   }
 
   function greeting() {
-    const hour = Number(
-      new Intl.DateTimeFormat("en-GB", {
-        timeZone: TZ,
-        hour: "2-digit",
-        hourCycle: "h23",
-      }).format(new Date()),
-    );
+    const hour = Number(HOUR_FMT.format(new Date()));
     if (hour >= 5 && hour < 11) return "早安";
     if (hour >= 11 && hour < 18) return "午安";
     return "晚安";
@@ -469,9 +486,15 @@
     main,
   );
 
+  let lastMenuKey = "";
   function renderMenu() {
     const profile = overviewData?.profile;
     const hidden = privacyHidden();
+    const key = hidden
+      ? "hidden"
+      : `${profile?.studentId || ""}|${profile?.name || ""}|${profile?.gender || ""}`;
+    if (key === lastMenuKey && menu.childNodes.length) return;
+    lastMenuKey = key;
     menu.replaceChildren(
       h(
         "div",
@@ -1865,6 +1888,14 @@
     ["外部連結", "WebMail、教學資源與其他服務", "/student/apps/ex_services.aspx", "external"],
   ];
 
+  let activeAisPopupTimer = 0;
+  window.addEventListener("pagehide", () => {
+    if (activeAisPopupTimer) {
+      clearInterval(activeAisPopupTimer);
+      activeAisPopupTimer = 0;
+    }
+  });
+
   function openAisPage(event, path) {
     if (DEMO) {
       event.preventDefault();
@@ -1876,6 +1907,10 @@
     // The anchor itself opens the named AIS tab, so the browser's own
     // navigation is never treated as a blocked popup. Keep that tab's handle,
     // wait for the SSO handoff, then send it to the requested AIS page.
+    if (activeAisPopupTimer) {
+      clearInterval(activeAisPopupTimer);
+      activeAisPopupTimer = 0;
+    }
     setTimeout(() => {
       const popup = window.open("", "ais-page");
       if (!popup) return;
@@ -1893,6 +1928,7 @@
       const timer = setInterval(() => {
         if (popup.closed || Date.now() - started > 30_000) {
           clearInterval(timer);
+          if (activeAisPopupTimer === timer) activeAisPopupTimer = 0;
           return;
         }
 
@@ -1910,6 +1946,7 @@
         if (Date.now() - crossOriginAt < 3_000) return;
 
         clearInterval(timer);
+        if (activeAisPopupTimer === timer) activeAisPopupTimer = 0;
         try {
           popup.location.replace(target);
         } catch {
@@ -1917,6 +1954,7 @@
           popup.location.href = target;
         }
       }, 400);
+      activeAisPopupTimer = timer;
     }, 0);
   }
 

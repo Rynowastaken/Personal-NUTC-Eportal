@@ -267,6 +267,9 @@ function profileBusyError(owner = activeProfileLock?.owner || null) {
   return error;
 }
 
+let cachedSelfBootIdPromise = null;
+let cachedSelfProcStartTimePromise = null;
+
 export async function acquireProfileFileLock({
   timeoutMs = 120_000,
   owner = "unknown",
@@ -284,18 +287,28 @@ export async function acquireProfileFileLock({
     mode: 0o700,
   });
 
-  const bootId = await (deps.readBootId
-    ? deps.readBootId()
-    : readBootId(fsApi, platform));
-  const selfStat = await (deps.readProcStat
-    ? deps.readProcStat(process.pid)
-    : readProcStat(process.pid, fsApi, platform));
+  const isDefaultProcEnv =
+    fsApi === fs && platform === process.platform;
+  const bootId = deps.readBootId
+    ? await deps.readBootId()
+    : isDefaultProcEnv
+      ? await (cachedSelfBootIdPromise ??= readBootId(fsApi, platform))
+      : await readBootId(fsApi, platform);
+  const procStartTime = deps.readProcStat
+    ? (await deps.readProcStat(process.pid))?.startTime || null
+    : isDefaultProcEnv
+      ? await (cachedSelfProcStartTimePromise ??= readProcStat(
+          process.pid,
+          fsApi,
+          platform,
+        ).then((stat) => stat?.startTime || null))
+      : (await readProcStat(process.pid, fsApi, platform))?.startTime || null;
   const payload = JSON.stringify({
     token,
     pid: process.pid,
     hostname,
     bootId,
-    procStartTime: selfStat?.startTime || null,
+    procStartTime,
     owner,
     acquiredAt,
   });
@@ -772,14 +785,19 @@ function decodeHtmlAttribute(value) {
     .replaceAll("&gt;", ">");
 }
 
+const htmlAttrRegexCache = new Map();
+
 function htmlAttribute(tag, name) {
-  const escaped = name.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
-  const match = String(tag).match(
-    new RegExp(
+  let pattern = htmlAttrRegexCache.get(name);
+  if (!pattern) {
+    const escaped = name.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&");
+    pattern = new RegExp(
       `\\b${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
       "i",
-    ),
-  );
+    );
+    htmlAttrRegexCache.set(name, pattern);
+  }
+  const match = String(tag).match(pattern);
 
   return decodeHtmlAttribute(match?.[1] ?? match?.[2] ?? match?.[3] ?? "");
 }
@@ -1183,7 +1201,7 @@ async function discoverBareExternalGet(
       }
     }
 
-    const currentCookies = await context.cookies();
+    const currentCookies = await context.cookies(current.toString());
     const hostMatchesCookieDomain = (hostname, domain) => {
       const cleanDomain = String(domain || "").toLowerCase();
       const cleanHost = String(hostname || "").toLowerCase();
@@ -1343,7 +1361,7 @@ export async function loginServerPortal({
         console.log("[+] ePortal login confirmed.");
         console.log("[+] Persistent profile saved automatically in .eportal-profile/");
       } finally {
-        await context.close();
+        await closeContextSafely(context);
       }
     },
     { timeoutMs: 10_000, owner: "cli-login" },
@@ -1562,7 +1580,7 @@ async function inspectServerPortalSession({ timeout = 30_000 } = {}) {
       error: error?.message || String(error),
     };
   } finally {
-    if (context) await context.close().catch(() => {});
+    if (context) await closeContextSafely(context);
   }
 }
 
@@ -1666,7 +1684,7 @@ export async function logoutServerPortalSession() {
           status: "needs-login",
         };
       } finally {
-        if (context) await context.close().catch(() => {});
+        if (context) await closeContextSafely(context);
       }
     },
     { timeoutMs: 5_000, owner: "logout" },
@@ -1820,10 +1838,6 @@ export function startPortalKeepalive({
 async function captureHttpRedirectHandoff(context, module, eportalOrigin) {
   let current = new URL(moduleUrl(module.id));
   const visited = new Set();
-  const cookieKey = (cookie) => `${cookie.domain}|${cookie.path}|${cookie.name}`;
-  const initialCookies = new Map(
-    (await context.cookies()).map((cookie) => [cookieKey(cookie), cookie.value]),
-  );
 
   for (let step = 0; step < 10; step += 1) {
     if (visited.has(current.toString())) return null;
@@ -2080,7 +2094,12 @@ export async function createModuleHandoff(
         const label = `${response.status()} ${safeUrlLabel(response.url())}`;
         observed.responses.add(label);
 
-        const responseUrl = new URL(response.url());
+        let responseUrl;
+        try {
+          responseUrl = new URL(response.url());
+        } catch {
+          return;
+        }
         if (responseUrl.origin !== eportalOrigin) return;
 
         console.log(`[handoff] internal navigation for ${module.id}: ${label}`);
@@ -2138,6 +2157,7 @@ export async function createModuleHandoff(
 
       let settled = false;
       let timeoutId;
+      let inspectTimer;
 
       const handoff = new Promise((resolve, reject) => {
         timeoutId = setTimeout(() => {
@@ -2180,6 +2200,7 @@ export async function createModuleHandoff(
         if (settled) return false;
         settled = true;
         clearTimeout(timeoutId);
+        clearTimeout(inspectTimer);
         fn(value);
         return true;
       };
@@ -2541,7 +2562,6 @@ export async function createModuleHandoff(
       // from consuming a one-time external SSO hop (for example WebMail's
       // /cgi-bin/login.sso) before we can hand it to the client browser.
       const launcher = await context.newPage();
-      notePage(launcher);
 
       let cdp = null;
 
@@ -2785,7 +2805,7 @@ export async function createModuleHandoff(
           }
         });
 
-        setTimeout(() => {
+        inspectTimer = setTimeout(() => {
           void (async () => {
             if (settled) return;
 
@@ -3055,7 +3075,9 @@ export async function createModuleHandoff(
         throw error;
       }
     } finally {
-      if (context) await context.close().catch(() => {});
+      clearTimeout(inspectTimer);
+      clearTimeout(timeoutId);
+      if (context) await closeContextSafely(context);
     }
   }, { timeoutMs: 5_000, owner: "handoff" });
 }
@@ -3295,7 +3317,7 @@ export async function openAisWithServerSession({
               if (!aisAuth?.expired()) {
                 await savePortalSessionCookies(target).catch(() => {});
               }
-              return await target.close(...args);
+              return await closeContextSafely(target);
             } finally {
               await release();
             }
@@ -3309,7 +3331,7 @@ export async function openAisWithServerSession({
 
     return { context: managedContext, page, aisAuth };
   } catch (error) {
-    if (context) await context.close().catch(() => {});
+    if (context) await closeContextSafely(context);
     await release();
     // AIS may have shown the expiry alert while navigation was waiting.
     aisAuth?.assertValid();

@@ -429,12 +429,12 @@ function extractBalancedTagBlocks(html, startPattern, tagName = "div") {
   const blocks = [];
   const regex = new RegExp(startPattern, "gi");
   const safeTag = String(tagName || "div").replace(/[^a-z0-9]/gi, "");
+  const tagRegex = new RegExp(`<\\/?${safeTag}\\b[^>]*>`, "gi");
   let match;
   while ((match = regex.exec(html)) !== null) {
     const start = match.index;
     let cursor = start;
     let depth = 0;
-    const tagRegex = new RegExp(`<\\/?${safeTag}\\b[^>]*>`, "gi");
     tagRegex.lastIndex = start;
     let tagMatch;
     while ((tagMatch = tagRegex.exec(html)) !== null) {
@@ -572,6 +572,16 @@ export function parseOpacSearchResults(
     ? decodeHtmlEntities(availabilityUrlRaw)
     : "";
 
+  const bookCoverByIndex = new Map();
+  for (const coverMatch of source.matchAll(
+    /id="hitlist(\d+)_BOOKCOVER"[^>]*>\s*<div\b[^>]*class="[^"]*BOOKCOVER_value[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+  )) {
+    const idx = Number.parseInt(coverMatch[1], 10);
+    if (!Number.isNaN(idx) && !bookCoverByIndex.has(idx)) {
+      bookCoverByIndex.set(idx, coverMatch[2]);
+    }
+  }
+
   const cells = extractBalancedTagBlocks(
     source,
     `<div\\s+id="results_cell\\d+"\\s+class="results_cell">`,
@@ -626,13 +636,7 @@ export function parseOpacSearchResults(
     );
 
     const coverCandidate = stripHtml(
-      firstMatch(
-        source,
-        new RegExp(
-          `id="hitlist${hitIndex}_BOOKCOVER"[^>]*>\\s*<div\\b[^>]*class="[^"]*BOOKCOVER_value[^"]*"[^>]*>([\\s\\S]*?)<\\/div>`,
-          "i",
-        ),
-      ) ||
+      bookCoverByIndex.get(hitIndex) ||
         firstMatch(
           block,
           /<img\b[^>]*class="results_img"[^>]*src="(https:\/\/[^"]+)"/i,
@@ -728,19 +732,19 @@ function extractSanminSection(decodedHtml, sectionId) {
  * Parse Sanmin product detail HTML (`product/index/...`) into book description, author bio, and metadata.
  */
 export function parseSanminProductDetail(html = "", expectedIsbn = "") {
-  const decoded = decodeHtmlEntities(String(html || ""));
-  if (!decoded.trim()) return null;
+  const rawHtml = String(html || "");
+  if (!rawHtml.trim()) return null;
 
   if (expectedIsbn) {
     const cleanExpected = String(expectedIsbn)
       .replace(/[^0-9Xx]/gi, "")
       .toUpperCase();
-    const compact = decoded.replace(/[- ]+/g, "").toUpperCase();
+    const compact = rawHtml.replace(/[- ]+/g, "").toUpperCase();
     if (!cleanExpected || !compact.includes(cleanExpected)) return null;
   }
 
-  const rawIntro1 = extractSanminSection(decoded, "Intro1");
-  const rawIntro2 = extractSanminSection(decoded, "Intro2");
+  const rawIntro1 = extractSanminSection(rawHtml, "Intro1");
+  const rawIntro2 = extractSanminSection(rawHtml, "Intro2");
 
   const description = rawIntro1
     ? cleanBookDescription(
@@ -758,17 +762,18 @@ export function parseSanminProductDetail(html = "", expectedIsbn = "") {
       )
     : "";
 
-  const metaDesc =
+  const metaDesc = decodeHtmlEntities(
     firstMatch(
-      decoded,
+      rawHtml,
       /<meta\b[^>]*name=["']description["'][^>]*content=(["'])([\s\S]*?)\1/i,
       2,
     ) ||
-    firstMatch(
-      decoded,
-      /<meta\b[^>]*content=(["'])([\s\S]*?)\1[^>]*name=["']description["']/i,
-      2,
-    );
+      firstMatch(
+        rawHtml,
+        /<meta\b[^>]*content=(["'])([\s\S]*?)\1[^>]*name=["']description["']/i,
+        2,
+      ),
+  );
   const pages = firstMatch(metaDesc, /頁數[:：]\s*(\d+)/);
   const category = firstMatch(metaDesc, /類別[:：]\s*([^，,<\n]+)/).trim();
 
@@ -871,6 +876,18 @@ export function parseOpacItemDetail(html = "", detailPath = "") {
   );
   const rawCoverUrl = /^https:\/\//i.test(coverCandidate) ? coverCandidate : "";
 
+  const detailCellRegexCache = new Map();
+  const readCellPattern = (cellClass) => {
+    let pattern = detailCellRegexCache.get(cellClass);
+    if (!pattern) {
+      pattern = new RegExp(
+        `<td\\b[^>]*class="[^"]*${cellClass}[^"]*"[^>]*>([\\s\\S]*?)<\\/td>`,
+        "i",
+      );
+      detailCellRegexCache.set(cellClass, pattern);
+    }
+    return pattern;
+  };
   const holdings = [];
   const rowMatches = [
     ...source.matchAll(
@@ -880,13 +897,7 @@ export function parseOpacItemDetail(html = "", detailPath = "") {
 
   for (const [, rowHtml] of rowMatches) {
     const readCell = (cellClass) => {
-      const cell = firstMatch(
-        rowHtml,
-        new RegExp(
-          `<td\\b[^>]*class="[^"]*${cellClass}[^"]*"[^>]*>([\\s\\S]*?)<\\/td>`,
-          "i",
-        ),
-      );
+      const cell = firstMatch(rowHtml, readCellPattern(cellClass));
       if (!cell) return "";
       const defaultVal = firstMatch(
         cell,
@@ -1784,8 +1795,9 @@ export function parseOpacLoginForm(html = "") {
   };
 }
 
-const TAPESTRY_PASSTHROUGH_CHARS =
-  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.: ";
+const TAPESTRY_PASSTHROUGH_SET = new Set(
+  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.: ",
+);
 
 /**
  * Reproduce SirsiDynix Enterprise Tapestry URL segment encoding (`encodeAsTapestry`).
@@ -1798,7 +1810,7 @@ export function encodeTapestryParam(input) {
   let out = "";
   for (let i = 0; i < str.length; i += 1) {
     const ch = str[i];
-    if (TAPESTRY_PASSTHROUGH_CHARS.includes(ch)) {
+    if (TAPESTRY_PASSTHROUGH_SET.has(ch)) {
       out += ch;
     } else if (ch === "$") {
       out += "$$";
@@ -1876,19 +1888,21 @@ export function parseOpacMarcFromDetail(html = "", { titleId = "" } = {}) {
   ]) {
     pushEntry("090", "  ", callNum);
   }
-  for (const author of extractAll("PERSONAL_AUTHOR")) {
+  const personalAuthors = extractAll("PERSONAL_AUTHOR");
+  for (const author of personalAuthors) {
     pushEntry("100", "1 ", author);
   }
-  if (!extractAll("PERSONAL_AUTHOR").length && detail.author) {
+  if (!personalAuthors.length && detail.author) {
     pushEntry("100", "1 ", detail.author);
   }
   for (const uniform of extractAll("UNIFORM_TITLE")) {
     pushEntry("240", "10", uniform);
   }
-  for (const titleText of extractAll("INITIAL_TITLE_SRCH")) {
+  const titleValues = extractAll("INITIAL_TITLE_SRCH");
+  for (const titleText of titleValues) {
     pushEntry("245", "10", titleText);
   }
-  if (!extractAll("INITIAL_TITLE_SRCH").length && detail.title) {
+  if (!titleValues.length && detail.title) {
     pushEntry("245", "10", detail.title);
   }
   for (const edition of extractAll("EDITION")) {

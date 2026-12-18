@@ -6,6 +6,8 @@ import tls from "node:tls";
 const ACTIVITY_HOST = "vote.nutc.edu.tw";
 const ACTIVITY_IP = "163.17.131.167";
 const SESSION_TTL_MS = 30 * 60 * 1000;
+const PREFETCH_TTL_MS = 60 * 1000;
+const MAX_SESSIONS = 32;
 const MAX_REQUEST_BODY = 4 * 1024 * 1024;
 const MAX_RESPONSE_BODY = 16 * 1024 * 1024;
 const ACTIVITY_PROXY_URL = String(
@@ -163,8 +165,16 @@ function cookieHeader(session, target) {
   return pairs.join("; ");
 }
 
+let cachedActivityProxy;
+let activityProxyResolved = false;
+
 function activityProxy() {
-  if (!ACTIVITY_PROXY_URL) return null;
+  if (activityProxyResolved) return cachedActivityProxy;
+  if (!ACTIVITY_PROXY_URL) {
+    activityProxyResolved = true;
+    cachedActivityProxy = null;
+    return null;
+  }
 
   let proxy;
   try {
@@ -193,12 +203,17 @@ function activityProxy() {
   proxy.username = "";
   proxy.password = "";
 
-  return {
+  cachedActivityProxy = {
     hostname: proxy.hostname,
     port: Number(proxy.port || 80),
-    username,
-    password,
+    proxyAuthorization:
+      username || password
+        ? "Basic " +
+          Buffer.from(`${username}:${password}`, "utf8").toString("base64")
+        : "",
   };
+  activityProxyResolved = true;
+  return cachedActivityProxy;
 }
 
 function openHttpsProxyTunnel(target, timeout) {
@@ -211,13 +226,8 @@ function openHttpsProxyTunnel(target, timeout) {
       Connection: "close",
     };
 
-    if (proxy.username || proxy.password) {
-      headers["Proxy-Authorization"] =
-        "Basic " +
-        Buffer.from(
-          `${proxy.username}:${proxy.password}`,
-          "utf8",
-        ).toString("base64");
+    if (proxy.proxyAuthorization) {
+      headers["Proxy-Authorization"] = proxy.proxyAuthorization;
     }
 
     const connect = http.request({
@@ -610,7 +620,11 @@ function cleanupExpiredSessions() {
   const now = Date.now();
 
   for (const [id, session] of sessions) {
-    if (session.expiresAt <= now) sessions.delete(id);
+    if (session.expiresAt <= now) {
+      sessions.delete(id);
+    } else if (session.prefetched && session.prefetched.expiresAt <= now) {
+      session.prefetched = null;
+    }
   }
 }
 
@@ -644,11 +658,18 @@ export async function startActivityRelay(handoff) {
   );
 
   const landing = await followInitialHandoff(session, handoff);
+  const now = Date.now();
   session.prefetched = {
     key: landing.url.toString(),
     response: landing,
+    expiresAt: now + PREFETCH_TTL_MS,
   };
-  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  session.expiresAt = now + SESSION_TTL_MS;
+  while (sessions.size >= MAX_SESSIONS) {
+    const oldestKey = sessions.keys().next().value;
+    if (oldestKey === undefined) break;
+    sessions.delete(oldestKey);
+  }
   sessions.set(session.id, session);
 
   console.log(
@@ -705,6 +726,9 @@ export async function proxyActivityRelay(req, res, url) {
   const body = await readRequestBody(req);
 
   let response;
+  if (session.prefetched && session.prefetched.expiresAt <= Date.now()) {
+    session.prefetched = null;
+  }
   if (
     req.method === "GET" &&
     session.prefetched?.key === target.toString()
@@ -763,16 +787,12 @@ export async function proxyActivityRelay(req, res, url) {
     contentType.includes("application/json") ||
     contentType.startsWith("text/");
 
-  const payload = isText
-    ? Buffer.from(
-        rewriteText(
-          response.body.toString("utf8"),
-          sessionId,
-          target,
-          contentType,
-        ),
-      )
-    : response.body;
+  let payload = response.body;
+  if (isText) {
+    const rawText = response.body.toString("utf8");
+    const rewritten = rewriteText(rawText, sessionId, target, contentType);
+    if (rewritten !== rawText) payload = Buffer.from(rewritten);
+  }
 
   const headers = {
     "Content-Type": contentType || "application/octet-stream",

@@ -9,28 +9,40 @@
   const TRAVEL_PX = 144;
   const motionPreference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   let scheduled = false;
+  let cachedScrollRange = 0;
+  let lastTransform = "";
 
-  function updatePosition() {
-    scheduled = false;
-
-    if (motionPreference?.matches) {
-      backdrop.style.transform = "translate3d(0, 0, 0)";
-      return;
-    }
-
+  function measureScrollRange() {
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
     const pageHeight = Math.max(
       document.documentElement.scrollHeight || 0,
       document.body?.scrollHeight || 0,
     );
-    const scrollRange = Math.max(0, pageHeight - viewportHeight);
+    cachedScrollRange = Math.max(0, pageHeight - viewportHeight);
+  }
+
+  function applyTransform(value) {
+    if (value === lastTransform) return;
+    lastTransform = value;
+    backdrop.style.transform = value;
+  }
+
+  function updatePosition() {
+    scheduled = false;
+
+    if (motionPreference?.matches) {
+      applyTransform("translate3d(0, 0, 0)");
+      return;
+    }
+
     const scrollTop = Math.max(0, window.scrollY || window.pageYOffset || 0);
-    const progress = scrollRange > 0
-      ? Math.min(1, scrollTop / scrollRange)
+    const progress = cachedScrollRange > 0
+      ? Math.min(1, scrollTop / cachedScrollRange)
       : 0;
 
-    backdrop.style.transform =
-      "translate3d(0, " + (TRAVEL_PX * (progress - 0.5)).toFixed(2) + "px, 0)";
+    applyTransform(
+      "translate3d(0, " + (TRAVEL_PX * (progress - 0.5)).toFixed(2) + "px, 0)",
+    );
   }
 
   function schedulePosition() {
@@ -39,16 +51,22 @@
     window.requestAnimationFrame(updatePosition);
   }
 
+  function scheduleRemeasure() {
+    measureScrollRange();
+    schedulePosition();
+  }
+
   // Passive listeners and a single animation-frame update keep wheel/touch
   // scrolling responsive, including on devices with high refresh rates.
   window.addEventListener("scroll", schedulePosition, { passive: true });
-  window.addEventListener("resize", schedulePosition);
-  window.addEventListener("pageshow", schedulePosition);
+  window.addEventListener("resize", scheduleRemeasure);
+  window.addEventListener("pageshow", scheduleRemeasure);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) schedulePosition();
+    if (!document.hidden) scheduleRemeasure();
   });
-  motionPreference?.addEventListener?.("change", schedulePosition);
+  motionPreference?.addEventListener?.("change", scheduleRemeasure);
 
   // Handle browser-restored scroll positions immediately on navigation.
+  measureScrollRange();
   updatePosition();
 })();

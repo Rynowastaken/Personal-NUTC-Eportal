@@ -3,6 +3,7 @@
 
   const backgroundKey = "nutc-portal-background-v1";
   const paletteKey = "nutc-portal-palette-v1";
+  const paletteSourceKey = "nutc-portal-palette-source-v1";
   const colorSchemeKey = "nutc-portal-color-scheme-v1";
   const colorfulnessKey = "nutc-portal-theme-colorfulness-v1";
   const brightnessKey = "nutc-portal-theme-brightness-v1";
@@ -292,57 +293,50 @@
     return generated;
   }
 
-  function extractPalette(dataUrl) {
-    return new Promise((resolve) => {
-      const image = new Image();
+  function extractPaletteFromImage(image) {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const size = 96;
+    const scale = Math.min(1, size / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
 
-      image.onload = () => {
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        const size = 96;
-        const scale = Math.min(1, size / Math.max(image.width, image.height));
-        canvas.width = Math.max(1, Math.round(image.width * scale));
-        canvas.height = Math.max(1, Math.round(image.height * scale));
-        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const pixels = ctx.getImageData(
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    ).data;
+    const buckets = new Map();
+    let sampledPixels = 0;
 
-        const pixels = ctx.getImageData(
-          0,
-          0,
-          canvas.width,
-          canvas.height,
-        ).data;
-        const buckets = new Map();
-        let sampledPixels = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      const a = pixels[i + 3];
+      if (a < 160) continue;
 
-        for (let i = 0; i < pixels.length; i += 4) {
-          const r = pixels[i];
-          const g = pixels[i + 1];
-          const b = pixels[i + 2];
-          const a = pixels[i + 3];
-          if (a < 160) continue;
+      const key = (((r / 24) | 0) << 10) | (((g / 24) | 0) << 5) | ((b / 24) | 0);
+      const current = buckets.get(key) || {
+        r: 0,
+        g: 0,
+        b: 0,
+        count: 0,
+      };
 
-          const key = `${Math.floor(r / 24)},${Math.floor(g / 24)},${Math.floor(
-            b / 24,
-          )}`;
-          const current = buckets.get(key) || {
-            r: 0,
-            g: 0,
-            b: 0,
-            count: 0,
-          };
+      current.r += r;
+      current.g += g;
+      current.b += b;
+      current.count += 1;
+      buckets.set(key, current);
+      sampledPixels += 1;
+    }
 
-          current.r += r;
-          current.g += g;
-          current.b += b;
-          current.count += 1;
-          buckets.set(key, current);
-          sampledPixels += 1;
-        }
-
-        if (!sampledPixels || !buckets.size) {
-          resolve([...defaults]);
-          return;
-        }
+    if (!sampledPixels || !buckets.size) {
+      return [...defaults];
+    }
 
         const candidates = [...buckets.values()]
           .map((bucket) => {
@@ -497,15 +491,19 @@
           0.06,
         );
 
-        resolve([
+        return [
           primaryColor,
           accent.color,
           secondary.color,
           defaults[3],
           neutral?.color || defaults[4],
-        ]);
-      };
+        ];
+  }
 
+  function extractPalette(dataUrl) {
+    return new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve(extractPaletteFromImage(image));
       image.onerror = () => resolve([...defaults]);
       image.src = dataUrl;
     });
@@ -526,10 +524,14 @@
         canvas.height = Math.round(image.height * scale);
         const ctx = canvas.getContext("2d");
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.72));
+        const palette = extractPaletteFromImage(image);
+        resolve({
+          prepared: canvas.toDataURL("image/jpeg", 0.72),
+          palette,
+        });
       };
 
-      image.onerror = () => resolve(dataUrl);
+      image.onerror = () => resolve({ prepared: dataUrl, palette: null });
       image.src = dataUrl;
     });
   }
@@ -745,8 +747,8 @@
       reader.readAsDataURL(file);
     });
 
-    const prepared = await prepareBackground(dataUrl);
-    const extracted = await extractPalette(prepared);
+    const { prepared, palette } = await prepareBackground(dataUrl);
+    const extracted = palette || (await extractPalette(prepared));
     const saved = await saveServerBackground(prepared);
 
     currentBackground =
@@ -755,6 +757,7 @@
     // Remove the old browser-local image once it has been persisted server-side.
     store(backgroundKey, "");
     store(paletteKey, JSON.stringify(extracted));
+    store(paletteSourceKey, currentBackground);
     applyBackdrop(currentBackground);
     applyPalette(extracted);
 
@@ -770,17 +773,21 @@
     currentBackground = "";
     store(backgroundKey, "");
     store(paletteKey, "");
+    store(paletteSourceKey, "");
     applyBackdrop("");
     applyPalette(defaults);
   }
 
-  async function init() {
+  async function init(prefetchedPreferences) {
     currentSettings = readThemeSettings();
     let source = defaults;
     let loadedFromServer = false;
 
     try {
-      const preferences = await fetchServerPreferences();
+      const preferences =
+        prefetchedPreferences === undefined
+          ? await fetchServerPreferences()
+          : prefetchedPreferences;
       const appearance = preferences?.appearance || {};
       const legacyBackground = readStored(backgroundKey, "");
 
@@ -796,10 +803,26 @@
       loadedFromServer = true;
 
       if (currentBackground) {
-        source = await extractPalette(currentBackground);
-        store(paletteKey, JSON.stringify(source));
+        let reused = false;
+        if (readStored(paletteSourceKey, "") === currentBackground) {
+          try {
+            const cachedPalette = JSON.parse(readStored(paletteKey, "null"));
+            if (Array.isArray(cachedPalette) && cachedPalette.length >= 5) {
+              source = cachedPalette;
+              reused = true;
+            }
+          } catch {
+            reused = false;
+          }
+        }
+        if (!reused) {
+          source = await extractPalette(currentBackground);
+          store(paletteKey, JSON.stringify(source));
+          store(paletteSourceKey, currentBackground);
+        }
       } else {
         store(paletteKey, "");
+        store(paletteSourceKey, "");
       }
     } catch {
       // Keep a local fallback so the UI remains usable if the server is

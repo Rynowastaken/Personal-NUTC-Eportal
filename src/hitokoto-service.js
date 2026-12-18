@@ -27,9 +27,13 @@ export function createHitokotoService({ fetchImpl = fetch, now = Date.now } = {}
             headers: { Accept: "application/json" },
           },
         );
-        if (!response.ok) throw new Error("Quote service unavailable.");
+        if (!response.ok) {
+          void response.body?.cancel?.().catch(() => {});
+          throw new Error("Quote service unavailable.");
+        }
         const length = Number(response.headers?.get?.("content-length"));
         if (Number.isFinite(length) && length > 16_384) {
+          void response.body?.cancel?.().catch(() => {});
           throw new Error("Quote response is too large.");
         }
         // Normalize fields/URLs before conversion. Only the user-visible text

@@ -1,7 +1,11 @@
+import crypto from "node:crypto";
 import {
   createRemoteJWKSet,
   jwtVerify,
 } from "jose";
+
+const TOKEN_CACHE_MAX = 64;
+const TOKEN_CACHE_TTL_MS = 30_000;
 
 function normalizeTeamDomain(value) {
   const raw = String(value || "").trim();
@@ -59,6 +63,7 @@ export function createCloudflareAccessGuard({
         ),
       )
     : null;
+  const tokenCache = new Map();
 
   async function verify(req) {
     if (!enabled) {
@@ -83,12 +88,33 @@ export function createCloudflareAccessGuard({
       };
     }
 
+    const now = Date.now();
+    const tokenKey = crypto.createHash("sha256").update(token).digest("base64url");
+    const cached = tokenCache.get(tokenKey);
+    if (cached && cached.expiresAtMs > now) {
+      return {
+        ok: true,
+        enforced: true,
+        payload: cached.payload,
+      };
+    }
+    if (cached) tokenCache.delete(tokenKey);
+
     try {
       const { payload } = await jwtVerify(token, jwks, {
         issuer: normalizedTeamDomain,
         audience:
           audiences.length === 1 ? audiences[0] : audiences,
       });
+
+      const expMs = Number.isFinite(payload?.exp) ? payload.exp * 1000 : Infinity;
+      const expiresAtMs = Math.min(expMs, now + TOKEN_CACHE_TTL_MS);
+      if (expiresAtMs > now) {
+        if (tokenCache.size >= TOKEN_CACHE_MAX) {
+          tokenCache.delete(tokenCache.keys().next().value);
+        }
+        tokenCache.set(tokenKey, { payload, expiresAtMs });
+      }
 
       return {
         ok: true,

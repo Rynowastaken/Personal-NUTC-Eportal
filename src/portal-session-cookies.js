@@ -71,6 +71,12 @@ export function extractPersistableSessionCookies(cookies) {
   return [...byKey.values()];
 }
 
+const lastSavedSignatures = new Map();
+
+function sessionCookiesSignature(cookies) {
+  return JSON.stringify(cookies);
+}
+
 /**
  * Persist current NUTC/OAKlouds session cookies from a Playwright context to
  * an owner-only JSON file so the next headless launch restores the session.
@@ -83,6 +89,9 @@ export async function savePortalSessionCookies(
 
   const cookies = extractPersistableSessionCookies(await context.cookies());
   if (!cookies.length) return 0;
+
+  const signature = sessionCookiesSignature(cookies);
+  if (lastSavedSignatures.get(filePath) === signature) return cookies.length;
 
   await fs.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
@@ -99,6 +108,7 @@ export async function savePortalSessionCookies(
     throw error;
   }
 
+  lastSavedSignatures.set(filePath, signature);
   return cookies.length;
 }
 
@@ -129,6 +139,7 @@ export async function restorePortalSessionCookies(
 
   const savedCookies = extractPersistableSessionCookies(parsed?.cookies);
   if (!savedCookies.length) return 0;
+  lastSavedSignatures.set(filePath, sessionCookiesSignature(savedCookies));
 
   const existingKeys = new Set();
   if (typeof context.cookies === "function") {
@@ -157,5 +168,6 @@ export async function restorePortalSessionCookies(
 export async function clearSavedPortalSessionCookies({
   filePath = EPORTAL_SESSION_COOKIES_FILE,
 } = {}) {
+  lastSavedSignatures.delete(filePath);
   await fs.rm(filePath, { force: true });
 }

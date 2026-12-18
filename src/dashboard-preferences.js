@@ -415,8 +415,10 @@ function decodeImageDataUrl(value, kind) {
     });
   }
 
-  const match = value.match(
-    /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i,
+  const comma = value.indexOf(",");
+  const header = comma > 0 ? value.slice(0, comma) : "";
+  const match = header.match(
+    /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64$/i,
   );
   if (!match) {
     throw Object.assign(
@@ -425,12 +427,30 @@ function decodeImageDataUrl(value, kind) {
     );
   }
 
-  const contentType =
-    match[1].toLowerCase() === "image/jpg"
-      ? "image/jpeg"
-      : match[1].toLowerCase();
-  const buffer = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
+  let base64 = value.slice(comma + 1);
+  if (/\s/.test(base64)) base64 = base64.replace(/\s+/g, "");
+  if (!base64 || !/^[A-Za-z0-9+/=]+$/.test(base64)) {
+    throw Object.assign(
+      new Error("Only JPEG, PNG, WEBP, or GIF image data URLs are accepted."),
+      { statusCode: 400 },
+    );
+  }
+
   const limit = IMAGE_LIMITS[kind];
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  const estimatedBytes = Math.floor((base64.length * 3) / 4) - padding;
+  if (estimatedBytes > limit) {
+    throw Object.assign(
+      new Error(
+        `${kind === "avatar" ? "Account picture" : "Background"} must be smaller than ${Math.round(limit / 1024 / 1024)} MB after processing.`,
+      ),
+      { statusCode: 413 },
+    );
+  }
+
+  const rawType = match[1].toLowerCase();
+  const contentType = rawType === "image/jpg" ? "image/jpeg" : rawType;
+  const buffer = Buffer.from(base64, "base64");
 
   if (!buffer.length || buffer.length > limit) {
     throw Object.assign(
@@ -599,6 +619,10 @@ export class DashboardPreferenceStore {
     return { ...this.value.ai };
   }
 
+  academicProgram() {
+    return this.value.academicProgram;
+  }
+
   async persist() {
     const temp = `${META_FILE}.tmp`;
     await fs.writeFile(
@@ -750,13 +774,13 @@ export class DashboardPreferenceStore {
   }
 
   async setAccount(payload = {}) {
-    return this.enqueue(async () => {
-      const username = cleanUsername(payload.username);
-      const hasAvatar = Object.hasOwn(payload, "avatarDataUrl");
-      const decoded = hasAvatar
-        ? decodeImageDataUrl(payload.avatarDataUrl, "avatar")
-        : undefined;
+    const username = cleanUsername(payload.username);
+    const hasAvatar = Object.hasOwn(payload, "avatarDataUrl");
+    const decoded = hasAvatar
+      ? decodeImageDataUrl(payload.avatarDataUrl, "avatar")
+      : undefined;
 
+    return this.enqueue(async () => {
       if (hasAvatar) {
         if (decoded) {
           const temp = `${AVATAR_FILE}.tmp`;
@@ -784,19 +808,19 @@ export class DashboardPreferenceStore {
   }
 
   async setBackground(payload = {}) {
-    return this.enqueue(async () => {
-      if (!Object.hasOwn(payload, "backgroundDataUrl")) {
-        throw Object.assign(
-          new Error("backgroundDataUrl is required."),
-          { statusCode: 400 },
-        );
-      }
-
-      const decoded = decodeImageDataUrl(
-        payload.backgroundDataUrl,
-        "background",
+    if (!Object.hasOwn(payload, "backgroundDataUrl")) {
+      throw Object.assign(
+        new Error("backgroundDataUrl is required."),
+        { statusCode: 400 },
       );
+    }
 
+    const decoded = decodeImageDataUrl(
+      payload.backgroundDataUrl,
+      "background",
+    );
+
+    return this.enqueue(async () => {
       if (decoded) {
         const temp = `${BACKGROUND_FILE}.tmp`;
         await fs.writeFile(temp, decoded.buffer, { mode: 0o600 });
@@ -828,6 +852,7 @@ export class DashboardPreferenceStore {
       return {
         body: this.imageCache.avatar,
         contentType: this.value.account.avatar.contentType,
+        updatedAt: this.value.account.avatar.updatedAt,
       };
     } catch {
       return null;
@@ -842,6 +867,7 @@ export class DashboardPreferenceStore {
       return {
         body: this.imageCache.background,
         contentType: this.value.appearance.background.contentType,
+        updatedAt: this.value.appearance.background.updatedAt,
       };
     } catch {
       return null;
