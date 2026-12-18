@@ -1962,6 +1962,8 @@ export async function createModuleHandoff(
 
   return withProfileLock(async () => {
     let context;
+    let timeoutId;
+    let inspectTimer;
 
     try {
       report(
@@ -2156,8 +2158,6 @@ export async function createModuleHandoff(
       });
 
       let settled = false;
-      let timeoutId;
-      let inspectTimer;
 
       const handoff = new Promise((resolve, reject) => {
         timeoutId = setTimeout(() => {
