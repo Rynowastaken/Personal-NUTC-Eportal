@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import {
+import os from "node:os";
+import path from "node:path";
+
+// Isolate library session/cache files from live `data/` and never launch
+// real Chromium against `.eportal-profile/` when tests run on a server checkout.
+const TEST_LIBRARY_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "nutc-lib-test-"));
+process.env.LIBRARY_DATA_DIR = TEST_LIBRARY_DATA_DIR;
+
+const {
+  __setHandoffProviderForTests,
   addOpacMyListItem,
   clearLibrarySession,
   fetchBookEnrichment,
@@ -19,9 +29,21 @@ import {
   prefetchCatalogCovers,
   searchLibraryCatalog,
   warmLibraryWorkspace,
-} from "../src/library-portal.js";
+} = await import("../src/library-portal.js");
 import { MODULES, moduleById, publicModules } from "../src/eportal.js";
 import { DashboardPreferenceStore } from "../src/dashboard-preferences.js";
+
+__setHandoffProviderForTests(async () => {
+  const err = new Error("Server ePortal 登入工作階段已過期，請重新登入。");
+  err.code = "EPORTAL_LOGIN_REQUIRED";
+  err.statusCode = 401;
+  throw err;
+});
+
+test.after(() => {
+  __setHandoffProviderForTests(null);
+  rmSync(TEST_LIBRARY_DATA_DIR, { recursive: true, force: true });
+});
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 

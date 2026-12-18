@@ -41,9 +41,10 @@ const ROOT = path.resolve(__dirname, "..");
 export const LIBRARY_ORIGIN = "https://library.nutc.edu.tw";
 export const OPAC_ORIGIN = "https://ntit.ent.sirsidynix.net";
 export const OPAC_BASE = `${OPAC_ORIGIN}/client/zh_TW/NUTC`;
-const SESSION_FILE = path.join(ROOT, "data", "library-session.json");
-const CATALOG_CACHE_FILE = path.join(ROOT, "data", "library-catalog-cache.json");
-const COVER_CACHE_DIR = path.join(ROOT, "data", "library-covers");
+const DATA_DIR = process.env.LIBRARY_DATA_DIR || path.join(ROOT, "data");
+const SESSION_FILE = path.join(DATA_DIR, "library-session.json");
+const CATALOG_CACHE_FILE = path.join(DATA_DIR, "library-catalog-cache.json");
+const COVER_CACHE_DIR = path.join(DATA_DIR, "library-covers");
 
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
@@ -688,9 +689,16 @@ async function captureOpacCookiesViaPlaywright(opacSsoUrl) {
   }
 }
 
+let handoffProvider = () => createModuleHandoff("library");
+
+/** @internal Test hook to avoid launching live Chromium against `.eportal-profile/`. */
+export function __setHandoffProviderForTests(fn) {
+  handoffProvider = typeof fn === "function" ? fn : () => createModuleHandoff("library");
+}
+
 async function establishLibrarySession({ needOpac = false } = {}) {
   await loadLibrarySessionFromDisk();
-  const handoff = await createModuleHandoff("library");
+  const handoff = await handoffProvider();
   if (!handoff || handoff.type !== "get" || !handoff.url) {
     throw libraryError(
       "Unable to establish Library SSO handoff from ePortal.",
