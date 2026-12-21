@@ -3464,11 +3464,64 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     const classicOnly = Boolean(exam.enable_invigilation || exam.has_audio || exam.check_submit_ip_consistency);
     const startLabel = exam.has_temporary_submission ? "繼續作答" : used > 0 ? "再次作答" : "開始作答";
 
+    const paperStudioBtn = latestAttempt
+      ? h(
+          "button",
+          {
+            class: "btn",
+            type: "button",
+            onclick: async (event) => {
+              const btn = event.currentTarget;
+              btn.disabled = true;
+              try {
+                const result = await get(`/api/exams/${examId}/submissions/${latestAttempt.id}`);
+                const rows = reviewRows(result);
+                if (!rows.length) {
+                  window.location.href = "/exam-paper";
+                  return;
+                }
+                const totalPts = rows.reduce((sum, r) => sum + (Number(r.points) || 0), 0) || Number(exam.total_points) || 0;
+                const meta = [
+                  `- 測驗編號：${examId}`,
+                  `- 課程編號：${courseId}`,
+                  `- 題數：${rows.length} 題`,
+                  `- 總分：${formatPoint(exam.total_points ?? totalPts)} 分`,
+                  exam.limit_time ? `- 限時：${exam.limit_time} 分鐘` : "- 限時：不限時",
+                  `- 匯出時間：${exportStamp()}`,
+                ];
+                const body = rows.map((row) => {
+                  const lines = [
+                    `## 第 ${row.number} 題（${row.typeLabel}，${formatPoint(row.points)} 分）`,
+                    "",
+                    row.stemText || "（題目內容為空）",
+                    "",
+                  ];
+                  for (const opt of row.options || []) {
+                    lines.push(`${opt.number}. ${String(opt.text || "").replace(/\s*\n+\s*/g, " ").trim()}`);
+                  }
+                  if ((row.options || []).length) lines.push("");
+                  return lines.join("\n");
+                });
+                const md = [`# ${exam.title || "測驗"}`, "", ...meta, "", "---", "", ...body].join("\n").trimEnd() + "\n";
+                openInExamPaperStudio(exam.title || "測驗", md);
+              } catch {
+                btn.disabled = false;
+                btn.textContent = prev || "手寫試卷（PDF）";
+                showError("無法讀取試題，請改從「繼續作答」或「查看上次作答」匯出。");
+              }
+            },
+          },
+          icon("download"),
+          "手寫試卷（PDF）",
+        )
+      : null;
+
     const actions = h(
       "div",
       { class: "actions" },
       canStart && !classicOnly ? examStartLink(courseId, examId, exam, startLabel) : null,
       latestAttempt ? h("a", { class: "btn", href: examResultHref(courseId, examId, latestAttempt.id) }, icon("eye"), "查看上次作答") : null,
+      paperStudioBtn,
       h("a", { class: classicOnly && canStart ? "btn primary" : "btn", href: classicExamHref(courseId, examId), "data-classic": "" }, icon("external"), "在 TronClass 開啟"),
       notOpen ? h("span", { class: "chip" }, icon("clock"), `${when(exam.start_time)} 開放`) : null,
       closed ? h("span", { class: "chip" }, "已結束") : null,

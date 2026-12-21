@@ -7,16 +7,18 @@ import { exportExamToPdf, updatePrintPageRule } from "./pdf.js";
 const STORAGE_KEY = "nutc-exam-paper:v1";
 const HANDOFF_KEY = "nutc-exam-paper-handoff:v1";
 
+const IS_COMPACT_VIEWPORT = typeof window !== "undefined" && window.innerWidth < 720;
+
 const DEFAULT_SETTINGS = {
-  paperSize: "B4",
-  columns: 2,
+  paperSize: IS_COMPACT_VIEWPORT ? "A4" : "B4",
+  columns: IS_COMPACT_VIEWPORT ? 1 : 2,
   optionStyle: "alpha",
   scratchSpace: "normal",
   scratchGuide: "none",
   showAnswerGrid: "top",
   paperTone: "warm",
   classicFrame: true,
-  bindingLine: true,
+  bindingLine: !IS_COMPACT_VIEWPORT,
   showAnswerBrackets: true,
   showQuestionMeta: true,
   sensitivity: "standard",
@@ -72,11 +74,11 @@ const saved = loadSession();
 const handoff = consumeTronclassHandoff();
 
 const state = {
-  markdown: handoff?.markdown || saved?.markdown || SAMPLE_EXAM_MD,
+  markdown: handoff?.markdown || saved?.markdown || "",
   settings: { ...DEFAULT_SETTINGS, ...(saved?.settings || {}) },
   exam: null,
   pages: [],
-  paperSpec: PAPER_SPECS.B4,
+  paperSpec: PAPER_SPECS[DEFAULT_SETTINGS.paperSize] || PAPER_SPECS.B4,
   zoom: 1,
   autoFit: true,
   currentPage: 1,
@@ -198,7 +200,51 @@ function setPalmRejection(enabled) {
   document.body.classList.toggle("palm-rejection", enabled);
 }
 
+function renderWelcomeState() {
+  state.exam = null;
+  state.pages = [];
+  inkManager.clearBindings();
+  zoomWrapper.style.zoom = "";
+  zoomWrapper.style.transform = "";
+  docBadge.textContent = "尚未載入試卷";
+  pageIndicator.textContent = "0 / 0";
+  zoomFitBtn.textContent = "100%";
+
+  stageEl.innerHTML = `
+    <section class="exam-welcome-card" aria-label="匯入試卷">
+      <div class="exam-welcome-seal" aria-hidden="true">試</div>
+      <h1>尚未載入試卷</h1>
+      <p>直接上傳 TronClass 匯出的 <code>.md</code> 檔案，或回到 TronClass 測驗頁面點擊「手寫試卷（PDF）」即可自動帶入全部題目。</p>
+      <div class="exam-welcome-actions">
+        <button type="button" class="btn-primary-solid" id="welcome-upload-btn">選擇 .md 檔案</button>
+        <a class="btn-primary-soft" href="/tronclass">前往 TronClass 選擇測驗</a>
+        <button type="button" class="btn-subtle" id="welcome-paste-btn">貼上 Markdown</button>
+        <button type="button" class="btn-subtle" id="welcome-sample-btn">載入 4 題範例</button>
+      </div>
+    </section>
+  `;
+
+  document.getElementById("welcome-upload-btn")?.addEventListener("click", () => {
+    mdFileInput.value = "";
+    mdFileInput.click();
+  });
+  document.getElementById("welcome-paste-btn")?.addEventListener("click", () => {
+    mdTextarea.value = "";
+    importDialog.showModal();
+  });
+  document.getElementById("welcome-sample-btn")?.addEventListener("click", () => {
+    state.markdown = SAMPLE_EXAM_MD;
+    rebuildPaper({ preserveZoom: false });
+    announce("已載入 4 題範例試卷");
+  });
+}
+
 function rebuildPaper({ preserveZoom = true } = {}) {
+  if (!state.markdown || !state.markdown.trim()) {
+    renderWelcomeState();
+    return;
+  }
+
   state.exam = parseExamMarkdown(state.markdown);
 
   const shortTitle =

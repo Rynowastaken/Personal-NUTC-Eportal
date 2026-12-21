@@ -20,7 +20,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/exam-paper.css?v=1" />
+    <link rel="stylesheet" href="/exam-paper.css?v=2" />
   </head>
   <body>
     <header class="app-chrome" id="app-chrome">
@@ -45,7 +45,7 @@
         aria-label="Exam paper and writing tools"
         aria-controls="paper-stage"
       >
-        <div role="group" aria-label="Import document" class="tb-group">
+        <div role="group" aria-label="Import document" class="tb-group tb-import">
           <button
             type="button"
             class="tb-btn tb-btn-labeled"
@@ -66,7 +66,7 @@
 
         <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
 
-        <div role="group" aria-label="Writing tools" class="tb-group">
+        <div role="group" aria-label="Writing tools" class="tb-group tb-tools">
           <button type="button" class="tb-btn tool-btn" data-tool="pen" aria-pressed="true" aria-label="鋼筆 / 手寫筆 (P)" title="鋼筆 / 手寫筆 (P)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 19l7-7 3 3-7 7-3-3z" />
@@ -100,14 +100,14 @@
 
         <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
 
-        <div role="group" aria-label="Ink colors" class="tb-group color-swatches" id="color-swatches">
+        <div role="group" aria-label="Ink colors" class="tb-group tb-colors color-swatches" id="color-swatches">
           <button type="button" class="swatch-btn" data-color="#1a3668" style="--swatch: #1a3668;" aria-pressed="true" aria-label="藍筆 Exam Blue" title="藍筆 (1)"></button>
           <button type="button" class="swatch-btn" data-color="#1f2328" style="--swatch: #1f2328;" aria-pressed="false" aria-label="黑筆 Ink Black" title="黑筆 (2)"></button>
           <button type="button" class="swatch-btn" data-color="#b91c1c" style="--swatch: #b91c1c;" aria-pressed="false" aria-label="紅筆 Grading Red" title="紅筆 (3)"></button>
           <button type="button" class="swatch-btn" data-color="#166534" style="--swatch: #166534;" aria-pressed="false" aria-label="綠筆 Forest Green" title="綠筆 (4)"></button>
         </div>
 
-        <div role="group" aria-label="Stroke width" class="tb-group size-group">
+        <div role="group" aria-label="Stroke width" class="tb-group tb-size size-group">
           <label class="sr-only" for="stroke-size">筆跡粗細</label>
           <input type="range" id="stroke-size" min="1" max="6" step="0.2" value="2.2" title="筆跡粗細" />
           <span class="size-preview-wrap" aria-hidden="true">
@@ -117,7 +117,7 @@
 
         <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
 
-        <div role="group" aria-label="Undo and redo" class="tb-group">
+        <div role="group" aria-label="Undo and redo" class="tb-group tb-history">
           <button type="button" class="tb-btn" id="btn-undo" aria-disabled="true" aria-label="復原 (Ctrl+Z)" title="復原 (Ctrl+Z)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 7v6h6" />
@@ -134,7 +134,7 @@
 
         <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
 
-        <div role="group" aria-label="Paper settings and export" class="tb-group">
+        <div role="group" aria-label="Paper settings and export" class="tb-group tb-actions">
           <button
             type="button"
             class="tb-btn tb-btn-labeled"
@@ -444,6 +444,6 @@
 
     <script src="/vendor/exam-paper/html2canvas.min.js"></script>
     <script src="/vendor/exam-paper/jspdf.umd.min.js"></script>
-    <script type="module" src="/exam-paper/main.js?v=1"></script>
+    <script type="module" src="/exam-paper/main.js?v=2"></script>
   </body>
 </html>
