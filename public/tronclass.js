@@ -3466,50 +3466,10 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
 
     const paperStudioBtn = latestAttempt
       ? h(
-          "button",
+          "a",
           {
             class: "btn",
-            type: "button",
-            onclick: async (event) => {
-              const btn = event.currentTarget;
-              btn.disabled = true;
-              try {
-                const result = await get(`/api/exams/${examId}/submissions/${latestAttempt.id}`);
-                const rows = reviewRows(result);
-                if (!rows.length) {
-                  window.location.href = "/exam-paper";
-                  return;
-                }
-                const totalPts = rows.reduce((sum, r) => sum + (Number(r.points) || 0), 0) || Number(exam.total_points) || 0;
-                const meta = [
-                  `- 測驗編號：${examId}`,
-                  `- 課程編號：${courseId}`,
-                  `- 題數：${rows.length} 題`,
-                  `- 總分：${formatPoint(exam.total_points ?? totalPts)} 分`,
-                  exam.limit_time ? `- 限時：${exam.limit_time} 分鐘` : "- 限時：不限時",
-                  `- 匯出時間：${exportStamp()}`,
-                ];
-                const body = rows.map((row) => {
-                  const lines = [
-                    `## 第 ${row.number} 題（${row.typeLabel}，${formatPoint(row.points)} 分）`,
-                    "",
-                    row.stemText || "（題目內容為空）",
-                    "",
-                  ];
-                  for (const opt of row.options || []) {
-                    lines.push(`${opt.number}. ${String(opt.text || "").replace(/\s*\n+\s*/g, " ").trim()}`);
-                  }
-                  if ((row.options || []).length) lines.push("");
-                  return lines.join("\n");
-                });
-                const md = [`# ${exam.title || "測驗"}`, "", ...meta, "", "---", "", ...body].join("\n").trimEnd() + "\n";
-                openInExamPaperStudio(exam.title || "測驗", md);
-              } catch {
-                btn.disabled = false;
-                btn.textContent = prev || "手寫試卷（PDF）";
-                showError("無法讀取試題，請改從「繼續作答」或「查看上次作答」匯出。");
-              }
-            },
+            href: `/exam-paper?course=${encodeURIComponent(courseId)}&exam=${encodeURIComponent(examId)}&submission=${encodeURIComponent(latestAttempt.id)}`,
           },
           icon("download"),
           "手寫試卷（PDF）",

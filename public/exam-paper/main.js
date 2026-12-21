@@ -4,7 +4,8 @@ import { renderPaginatedExam, PAPER_SPECS } from "./paginator.js";
 import { InkManager } from "./ink.js";
 import { exportExamToPdf, updatePrintPageRule } from "./pdf.js";
 
-const STORAGE_KEY = "nutc-exam-paper:v1";
+const STORAGE_KEY = "nutc-exam-paper:v2";
+const LEGACY_STORAGE_KEY = "nutc-exam-paper:v1";
 const HANDOFF_KEY = "nutc-exam-paper-handoff:v1";
 
 const IS_COMPACT_VIEWPORT = typeof window !== "undefined" && window.innerWidth < 720;
@@ -28,11 +29,27 @@ const DEFAULT_SETTINGS = {
 const PEN_COLORS = ["#1a3668", "#1f2328", "#b91c1c", "#166534"];
 const HIGHLIGHTER_COLORS = ["#fde047", "#86efac", "#f9a8d4", "#93c5fd"];
 
+function purgeLegacyDemoCache() {
+  try {
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function loadSession() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.markdown === "string" &&
+      parsed.markdown.includes("試卷工坊範例測驗")
+    ) {
+      parsed.markdown = "";
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -53,25 +70,32 @@ function consumeTronclassHandoff() {
   }
 }
 
+function saveNow() {
+  try {
+    const payload = {
+      markdown: state.markdown,
+      settings: state.settings,
+      ink: inkManager.exportData(),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota exceeded
+  }
+}
+
 let saveTimer = null;
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      const payload = {
-        markdown: state.markdown,
-        settings: state.settings,
-        ink: inkManager.exportData(),
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore quota exceeded
-    }
-  }, 450);
+  saveTimer = setTimeout(saveNow, 450);
 }
 
+purgeLegacyDemoCache();
 const saved = loadSession();
 const handoff = consumeTronclassHandoff();
+const urlParams = new URLSearchParams(window.location.search);
+const queryCourseId = urlParams.get("course") || "";
+const queryExamId = urlParams.get("exam") || "";
+const querySubmissionId = urlParams.get("submission") || "";
 
 const state = {
   markdown: handoff?.markdown || saved?.markdown || "",
@@ -758,15 +782,117 @@ if (!("closedBy" in HTMLDialogElement.prototype)) {
   });
 }
 
+function htmlToPlainText(html) {
+  if (!html) return "";
+  try {
+    const doc = new DOMParser().parseFromString(String(html), "text/html");
+    doc.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+    doc.querySelectorAll("p, div, li, tr").forEach((el) => el.append("\n"));
+    return (doc.body.textContent || "").replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  } catch {
+    return String(html).replace(/<[^>]+>/g, "").trim();
+  }
+}
+
+function flattenTronclassSubjects(items, out = []) {
+  for (const item of items || []) {
+    if (!item) continue;
+    if (Array.isArray(item.sub_subjects) && item.sub_subjects.length) {
+      flattenTronclassSubjects(item.sub_subjects, out);
+    } else {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+const TC_TYPE_LABELS = {
+  single_selection: "單選",
+  multiple_selection: "多選",
+  true_or_false: "是非",
+  fill_in_blank: "填空",
+  short_answer: "簡答",
+  clozed: "克漏字",
+};
+
+async function loadFromTronclassQuery() {
+  if (!queryExamId || !querySubmissionId) return false;
+  docBadge.textContent = "正在從 TronClass 載入…";
+  const safeExamId = String(queryExamId).replace(/[^0-9A-Za-z_-]/g, "");
+  stageEl.innerHTML = `<section class="exam-welcome-card"><div class="exam-welcome-seal" aria-hidden="true">試</div><h1>正在載入試題…</h1><p>正在讀取測驗 #${safeExamId} 的全部題目。</p></section>`;
+  try {
+    const [examRes, subRes] = await Promise.all([
+      fetch(`/tronclass/api/exams/${encodeURIComponent(queryExamId)}`),
+      fetch(
+        `/tronclass/api/exams/${encodeURIComponent(queryExamId)}/submissions/${encodeURIComponent(querySubmissionId)}`,
+      ),
+    ]);
+    if (!examRes.ok || !subRes.ok) throw new Error("fetch_failed");
+    const exam = await examRes.json();
+    const sub = await subRes.json();
+    const questions = flattenTronclassSubjects(sub?.subjects_data?.subjects || []);
+    if (!questions.length) throw new Error("no_questions");
+
+    const totalPts =
+      questions.reduce((sum, q) => sum + (Number(q.point) || 0), 0) ||
+      Number(exam.total_points) ||
+      0;
+    const meta = [
+      `- 測驗編號：${queryExamId}`,
+      queryCourseId ? `- 課程編號：${queryCourseId}` : null,
+      `- 題數：${questions.length} 題`,
+      `- 總分：${totalPts} 分`,
+      exam.limit_time ? `- 限時：${exam.limit_time} 分鐘` : "- 限時：不限時",
+    ].filter(Boolean);
+
+    const body = questions.map((q, idx) => {
+      const typeLabel = TC_TYPE_LABELS[q.type] || q.type || "單選";
+      const pts = Number(q.point) || 0;
+      const stem = htmlToPlainText(q.description) || "（題目內容為空）";
+      const lines = [`## 第 ${idx + 1} 題（${typeLabel}，${pts} 分）`, "", stem, ""];
+      const opts = [...(q.options || [])].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+      opts.forEach((opt, oi) => {
+        const text = htmlToPlainText(opt.content).replace(/\s*\n+\s*/g, " ").trim();
+        lines.push(`${oi + 1}. ${text || "（空白選項）"}`);
+      });
+      if (opts.length) lines.push("");
+      return lines.join("\n");
+    });
+
+    state.markdown =
+      [`# ${exam.title || "測驗"}`, "", ...meta, "", "---", "", ...body].join("\n").trimEnd() + "\n";
+    inkManager.pages.clear();
+    inkManager.history = [];
+    inkManager.redoStack = [];
+    inkManager.emitHistory();
+    saveNow();
+    rebuildPaper({ preserveZoom: false });
+    announce(`已從 TronClass 載入試卷，共 ${state.exam.totalCount} 題`);
+    return true;
+  } catch (err) {
+    console.error("Failed to load exam from TronClass:", err);
+    renderWelcomeState();
+    announce("無法直接讀取 TronClass 試題，請改從「匯出試題」或上傳 .md");
+    return false;
+  }
+}
+
 syncSettingsUI();
 setTool("pen");
 bindSettingsControls();
-rebuildPaper({ preserveZoom: false });
 if (handoff) {
+  saveNow();
+  rebuildPaper({ preserveZoom: false });
   announce(`已從 TronClass 載入試卷，共 ${state.exam.totalCount} 題`);
+} else if (queryExamId && querySubmissionId) {
+  loadFromTronclassQuery();
+} else {
+  rebuildPaper({ preserveZoom: false });
 }
 if (document.fonts && document.fonts.ready) {
   document.fonts.ready.then(() => {
-    rebuildPaper({ preserveZoom: true });
+    if (state.markdown && state.markdown.trim()) {
+      rebuildPaper({ preserveZoom: true });
+    }
   });
 }
