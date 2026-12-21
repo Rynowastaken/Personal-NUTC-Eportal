@@ -872,6 +872,22 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  function openInExamPaperStudio(title, markdown) {
+    try {
+      sessionStorage.setItem(
+        "nutc-exam-paper-handoff:v1",
+        JSON.stringify({
+          title: String(title || "測驗"),
+          markdown: String(markdown || ""),
+          sentAt: Date.now(),
+        }),
+      );
+    } catch {
+      downloadText(`${exportBase(title)}.md`, markdown, "text/markdown;charset=utf-8");
+      return;
+    }
+    window.location.href = "/exam-paper";
+  }
 
   // ---------------------------------------------------------------------------
   // API
@@ -3826,6 +3842,19 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
               onclick: () => {
                 const text = attemptMarkdown();
                 closeDialog();
+                openInExamPaperStudio(exam.title || "作答紀錄", text);
+              },
+            },
+            "手寫試卷（PDF）",
+          ),
+          h(
+            "button",
+            {
+              class: "btn",
+              type: "button",
+              onclick: () => {
+                const text = attemptMarkdown();
+                closeDialog();
                 downloadText(`${fileBase}.md`, text, "text/markdown;charset=utf-8");
               },
             },
@@ -4122,6 +4151,19 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
             "button",
             {
               class: "btn primary",
+              type: "button",
+              onclick: () => {
+                const rows = exportRows();
+                closeDialog();
+                openInExamPaperStudio(exam.title || "測驗", examMarkdown(rows));
+              },
+            },
+            "手寫試卷（PDF）",
+          ),
+          h(
+            "button",
+            {
+              class: "btn",
               type: "button",
               onclick: () => {
                 const rows = exportRows();

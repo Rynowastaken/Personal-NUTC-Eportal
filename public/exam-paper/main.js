@@ -1,0 +1,726 @@
+import { SAMPLE_EXAM_MD } from "./sample-exam.js";
+import { parseExamMarkdown } from "./parser.js";
+import { renderPaginatedExam, PAPER_SPECS } from "./paginator.js";
+import { InkManager } from "./ink.js";
+import { exportExamToPdf, updatePrintPageRule } from "./pdf.js";
+
+const STORAGE_KEY = "nutc-exam-paper:v1";
+const HANDOFF_KEY = "nutc-exam-paper-handoff:v1";
+
+const DEFAULT_SETTINGS = {
+  paperSize: "B4",
+  columns: 2,
+  optionStyle: "alpha",
+  scratchSpace: "normal",
+  scratchGuide: "none",
+  showAnswerGrid: "top",
+  paperTone: "warm",
+  classicFrame: true,
+  bindingLine: true,
+  showAnswerBrackets: true,
+  showQuestionMeta: true,
+  sensitivity: "standard",
+  palmRejection: false,
+};
+
+const PEN_COLORS = ["#1a3668", "#1f2328", "#b91c1c", "#166534"];
+const HIGHLIGHTER_COLORS = ["#fde047", "#86efac", "#f9a8d4", "#93c5fd"];
+
+function loadSession() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function consumeTronclassHandoff() {
+  try {
+    const raw = sessionStorage.getItem(HANDOFF_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(HANDOFF_KEY);
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.markdown === "string" && parsed.markdown.trim()) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      const payload = {
+        markdown: state.markdown,
+        settings: state.settings,
+        ink: inkManager.exportData(),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota exceeded
+    }
+  }, 450);
+}
+
+const saved = loadSession();
+const handoff = consumeTronclassHandoff();
+
+const state = {
+  markdown: handoff?.markdown || saved?.markdown || SAMPLE_EXAM_MD,
+  settings: { ...DEFAULT_SETTINGS, ...(saved?.settings || {}) },
+  exam: null,
+  pages: [],
+  paperSpec: PAPER_SPECS.B4,
+  zoom: 1,
+  autoFit: true,
+  currentPage: 1,
+  exportCancelled: false,
+};
+
+// DOM references
+const stageEl = document.getElementById("paper-stage");
+const zoomWrapper = document.getElementById("paper-zoom-wrapper");
+const deskViewport = document.getElementById("desk-viewport");
+const statusEl = document.getElementById("status-announcer");
+const docBadge = document.getElementById("doc-badge");
+const pageIndicator = document.getElementById("page-indicator");
+const zoomFitBtn = document.getElementById("btn-zoom-fit");
+const undoBtn = document.getElementById("btn-undo");
+const redoBtn = document.getElementById("btn-redo");
+const pressurePill = document.getElementById("pressure-pill");
+const pressureFill = document.getElementById("pressure-fill");
+const pressureLabel = document.getElementById("pressure-label");
+const sizeInput = document.getElementById("stroke-size");
+const sizeDot = document.getElementById("size-preview-dot");
+const swatchesWrap = document.getElementById("color-swatches");
+
+const settingsPopover = document.getElementById("settings-popover");
+const settingsBtn = document.getElementById("btn-settings");
+
+const importDialog = document.getElementById("import-dialog");
+const mdTextarea = document.getElementById("md-textarea");
+const mdFileInput = document.getElementById("md-file-input");
+const clearOnImportCheck = document.getElementById("opt-clear-ink-on-import");
+
+const exportDialog = document.getElementById("export-dialog");
+const exportFilenameInput = document.getElementById("export-filename");
+const exportScaleSelect = document.getElementById("export-scale");
+const exportProgressWrap = document.getElementById("export-progress");
+const exportProgressText = document.getElementById("export-progress-text");
+const exportProgressPct = document.getElementById("export-progress-pct");
+const exportProgressBar = document.getElementById("export-progress-bar");
+const exportConfirmBtn = document.getElementById("btn-export-confirm");
+const exportCancelBtn = document.getElementById("btn-export-cancel");
+
+const confirmDialog = document.getElementById("confirm-dialog");
+const confirmTitle = document.getElementById("confirm-dialog-title");
+const confirmMsg = document.getElementById("confirm-dialog-msg");
+
+const dropOverlay = document.getElementById("drop-overlay");
+
+function announce(msg) {
+  if (!statusEl) return;
+  statusEl.textContent = "";
+  requestAnimationFrame(() => {
+    statusEl.textContent = msg;
+  });
+}
+
+const inkManager = new InkManager({
+  onChange: () => {
+    scheduleSave();
+  },
+  onHistoryChange: ({ canUndo, canRedo }) => {
+    undoBtn.setAttribute("aria-disabled", String(!canUndo));
+    redoBtn.setAttribute("aria-disabled", String(!canRedo));
+  },
+  onPressure: (pressure, pointerType, active) => {
+    if (active) {
+      pressurePill.classList.add("active");
+      const pct = Math.round(Math.min(1, Math.max(0.05, pressure)) * 100);
+      pressureFill.style.width = `${pct}%`;
+      pressureLabel.textContent = pointerType === "pen" ? `筆壓 ${pct}%` : "模擬筆壓";
+    } else {
+      pressurePill.classList.remove("active");
+      pressureFill.style.width = "0%";
+      pressureLabel.textContent = "筆壓";
+    }
+  },
+});
+
+if (!handoff && saved?.ink) {
+  inkManager.importData(saved.ink);
+}
+
+function syncSwatchesForTool(tool) {
+  const buttons = Array.from(swatchesWrap.querySelectorAll(".swatch-btn"));
+  const palette = tool === "highlighter" ? HIGHLIGHTER_COLORS : PEN_COLORS;
+  const activeColor =
+    tool === "highlighter" ? inkManager.state.highlighterColor : inkManager.state.color;
+
+  buttons.forEach((btn, i) => {
+    const c = palette[i];
+    btn.dataset.color = c;
+    btn.style.setProperty("--swatch", c);
+    btn.setAttribute("aria-pressed", String(c.toLowerCase() === activeColor.toLowerCase()));
+  });
+
+  const dotColor =
+    tool === "highlighter" ? inkManager.state.highlighterColor : inkManager.state.color;
+  sizeDot.style.background = tool === "eraser" ? "#9ca3af" : dotColor;
+  const dotSize = Math.max(
+    4,
+    Math.min(14, Math.round(inkManager.state.size * (tool === "highlighter" ? 3.2 : 2.3))),
+  );
+  sizeDot.style.width = `${dotSize}px`;
+  sizeDot.style.height = `${dotSize}px`;
+}
+
+function setTool(tool) {
+  inkManager.setState({ tool });
+  document.querySelectorAll(".tool-btn").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.tool === tool));
+  });
+  document.body.classList.remove("tool-pen", "tool-highlighter", "tool-eraser", "tool-hand");
+  document.body.classList.add(`tool-${tool}`);
+  syncSwatchesForTool(tool);
+}
+
+function setPalmRejection(enabled) {
+  state.settings.palmRejection = enabled;
+  inkManager.setState({ palmRejection: enabled });
+  document.body.classList.toggle("palm-rejection", enabled);
+}
+
+function rebuildPaper({ preserveZoom = true } = {}) {
+  state.exam = parseExamMarkdown(state.markdown);
+
+  const shortTitle =
+    state.exam.title.length > 22 ? state.exam.title.slice(0, 22) + "…" : state.exam.title;
+  docBadge.textContent = `${shortTitle} · ${state.exam.totalCount} 題`;
+  exportFilenameInput.value = state.exam.title.replace(/\s+/g, "_");
+
+  zoomWrapper.style.zoom = "";
+  zoomWrapper.style.transform = "";
+
+  inkManager.clearBindings();
+  const result = renderPaginatedExam(stageEl, state.exam, state.settings);
+  state.pages = result.pages;
+  state.paperSpec = result.paperSpec;
+
+  state.pages.forEach((pageEl, idx) => {
+    const canvas = pageEl.querySelector(".ink-canvas");
+    if (canvas) {
+      inkManager.attachCanvas(idx, canvas, state.paperSpec.widthPx, state.paperSpec.heightPx);
+    }
+  });
+
+  updatePrintPageRule(state.paperSpec);
+
+  if (state.autoFit || !preserveZoom) {
+    fitWidth();
+  } else {
+    applyZoom(state.zoom);
+  }
+
+  updateCurrentPageIndicator();
+  scheduleSave();
+}
+
+function applyZoom(zoom) {
+  const clamped = Math.max(0.45, Math.min(2.0, zoom));
+  state.zoom = clamped;
+  if (CSS.supports("zoom", "1")) {
+    zoomWrapper.style.zoom = String(clamped);
+    zoomWrapper.style.transform = "";
+  } else {
+    zoomWrapper.style.zoom = "";
+    zoomWrapper.style.transform = `scale(${clamped})`;
+  }
+  zoomFitBtn.textContent = `${Math.round(clamped * 100)}%`;
+}
+
+function fitWidth() {
+  const avail = Math.max(320, deskViewport.clientWidth - 44);
+  const ratio = avail / state.paperSpec.widthPx;
+  const target = Math.min(1.06, Math.max(0.45, Number(ratio.toFixed(2))));
+  state.autoFit = true;
+  applyZoom(target);
+}
+
+function updateCurrentPageIndicator() {
+  const total = state.pages.length || 1;
+  if (state.currentPage > total) state.currentPage = total;
+  if (state.currentPage < 1) state.currentPage = 1;
+
+  const probeY = window.innerHeight * 0.35;
+  let best = state.currentPage;
+  let bestDist = Infinity;
+  state.pages.forEach((page, i) => {
+    const rect = page.getBoundingClientRect();
+    const dist = Math.abs(rect.top - probeY);
+    if (rect.bottom > 80 && dist < bestDist) {
+      bestDist = dist;
+      best = i + 1;
+    }
+  });
+  state.currentPage = best;
+  pageIndicator.textContent = `${best} / ${total}`;
+}
+
+function scrollToPage(pageNum) {
+  const clamped = Math.max(1, Math.min(state.pages.length, pageNum));
+  const target = state.pages[clamped - 1];
+  if (!target) return;
+  state.currentPage = clamped;
+  target.scrollIntoView({ behavior: "smooth", block: "start" });
+  pageIndicator.textContent = `${clamped} / ${state.pages.length}`;
+}
+
+function syncSettingsUI() {
+  document.getElementById("opt-paper-size").value = state.settings.paperSize;
+  document.getElementById("opt-columns").value = String(state.settings.columns);
+  document.getElementById("opt-option-style").value = state.settings.optionStyle;
+  document.getElementById("opt-scratch-space").value = state.settings.scratchSpace;
+  document.getElementById("opt-scratch-guide").value = state.settings.scratchGuide;
+  document.getElementById("opt-answer-grid").value = state.settings.showAnswerGrid;
+  document.getElementById("opt-paper-tone").value = state.settings.paperTone;
+  document.getElementById("opt-sensitivity").value = state.settings.sensitivity;
+  document.getElementById("opt-frame").checked = state.settings.classicFrame;
+  document.getElementById("opt-binding").checked = state.settings.bindingLine;
+  document.getElementById("opt-brackets").checked = state.settings.showAnswerBrackets;
+  document.getElementById("opt-qmeta").checked = state.settings.showQuestionMeta;
+  document.getElementById("opt-palm").checked = state.settings.palmRejection;
+  inkManager.setState({ sensitivity: state.settings.sensitivity });
+  setPalmRejection(state.settings.palmRejection);
+}
+
+function bindSettingsControls() {
+  const bindSelect = (id, key, parse = (v) => v, rerender = true) => {
+    document.getElementById(id).addEventListener("change", (e) => {
+      state.settings[key] = parse(e.target.value);
+      if (key === "sensitivity") {
+        inkManager.setState({ sensitivity: state.settings.sensitivity });
+      }
+      if (rerender) {
+        rebuildPaper({ preserveZoom: true });
+      } else {
+        scheduleSave();
+      }
+    });
+  };
+
+  const bindCheck = (id, key, onChange) => {
+    document.getElementById(id).addEventListener("change", (e) => {
+      state.settings[key] = e.target.checked;
+      if (onChange) {
+        onChange(e.target.checked);
+        scheduleSave();
+      } else {
+        rebuildPaper({ preserveZoom: true });
+      }
+    });
+  };
+
+  bindSelect("opt-paper-size", "paperSize", (v) => v, true);
+  bindSelect("opt-columns", "columns", Number, true);
+  bindSelect("opt-option-style", "optionStyle", (v) => v, true);
+  bindSelect("opt-scratch-space", "scratchSpace", (v) => v, true);
+  bindSelect("opt-scratch-guide", "scratchGuide", (v) => v, true);
+  bindSelect("opt-answer-grid", "showAnswerGrid", (v) => v, true);
+  bindSelect("opt-paper-tone", "paperTone", (v) => v, true);
+  bindSelect("opt-sensitivity", "sensitivity", (v) => v, false);
+
+  bindCheck("opt-frame", "classicFrame");
+  bindCheck("opt-binding", "bindingLine");
+  bindCheck("opt-brackets", "showAnswerBrackets");
+  bindCheck("opt-qmeta", "showQuestionMeta");
+  bindCheck("opt-palm", "palmRejection", (checked) => setPalmRejection(checked));
+
+  let pendingClearAction = null;
+
+  document.getElementById("btn-clear-page").addEventListener("click", () => {
+    if (settingsPopover.matches(":popover-open")) settingsPopover.hidePopover?.();
+    const pageIdx = state.currentPage - 1;
+    if (inkManager.getPageCountWithInk(pageIdx) === 0) {
+      announce(`第 ${state.currentPage} 頁目前沒有筆跡`);
+      return;
+    }
+    pendingClearAction = "page";
+    confirmTitle.textContent = `清除第 ${state.currentPage} 頁筆跡？`;
+    confirmMsg.textContent = "清除後仍可按 Ctrl+Z 復原。";
+    confirmDialog.showModal();
+  });
+
+  document.getElementById("btn-clear-all").addEventListener("click", () => {
+    if (settingsPopover.matches(":popover-open")) settingsPopover.hidePopover?.();
+    if (!inkManager.hasAnyInk()) {
+      announce("目前沒有任何筆跡可清除");
+      return;
+    }
+    pendingClearAction = "all";
+    confirmTitle.textContent = "清除全部頁面筆跡？";
+    confirmMsg.textContent = "所有頁面的手寫內容將被清除，仍可按 Ctrl+Z 復原。";
+    confirmDialog.showModal();
+  });
+
+  confirmDialog.addEventListener("close", () => {
+    const val = confirmDialog.returnValue;
+    confirmDialog.returnValue = "";
+    if (val === "confirm") {
+      if (pendingClearAction === "page") {
+        inkManager.clearPage(state.currentPage - 1);
+        announce(`已清除第 ${state.currentPage} 頁筆跡`);
+      } else if (pendingClearAction === "all") {
+        inkManager.clearAll();
+        announce("已清除全部筆跡");
+      }
+    }
+    pendingClearAction = null;
+  });
+}
+
+settingsPopover.addEventListener("toggle", ({ newState }) => {
+  settingsBtn.setAttribute("aria-expanded", String(newState === "open"));
+  if (newState !== "open" || CSS.supports("position-area", "block-end")) return;
+  const t = settingsBtn.getBoundingClientRect();
+  const p = settingsPopover.getBoundingClientRect();
+  const below = t.bottom + p.height + 8 <= window.innerHeight;
+  settingsPopover.style.top = `${below ? t.bottom + 6 : Math.max(8, t.top - p.height - 6)}px`;
+  settingsPopover.style.left = `${Math.max(8, Math.min(t.right - p.width, window.innerWidth - p.width - 8))}px`;
+});
+
+document.querySelectorAll(".tool-btn").forEach((btn) => {
+  btn.addEventListener("click", () => setTool(btn.dataset.tool));
+});
+
+swatchesWrap.querySelectorAll(".swatch-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const color = btn.dataset.color;
+    if (inkManager.state.tool === "highlighter") {
+      inkManager.setState({ highlighterColor: color });
+    } else {
+      inkManager.setState({ color });
+      if (inkManager.state.tool === "eraser" || inkManager.state.tool === "hand") {
+        setTool("pen");
+        return;
+      }
+    }
+    syncSwatchesForTool(inkManager.state.tool);
+  });
+});
+
+sizeInput.addEventListener("input", (e) => {
+  const size = Number(e.target.value);
+  inkManager.setState({ size });
+  syncSwatchesForTool(inkManager.state.tool);
+});
+
+undoBtn.addEventListener("click", () => {
+  if (undoBtn.getAttribute("aria-disabled") === "true") return;
+  if (inkManager.undo()) announce("已復原筆跡");
+});
+
+redoBtn.addEventListener("click", () => {
+  if (redoBtn.getAttribute("aria-disabled") === "true") return;
+  if (inkManager.redo()) announce("已重做筆跡");
+});
+
+document.getElementById("btn-prev-page").addEventListener("click", () => scrollToPage(state.currentPage - 1));
+document.getElementById("btn-next-page").addEventListener("click", () => scrollToPage(state.currentPage + 1));
+document.getElementById("btn-zoom-out").addEventListener("click", () => {
+  state.autoFit = false;
+  applyZoom(state.zoom - 0.12);
+});
+document.getElementById("btn-zoom-in").addEventListener("click", () => {
+  state.autoFit = false;
+  applyZoom(state.zoom + 0.12);
+});
+zoomFitBtn.addEventListener("click", () => fitWidth());
+
+window.addEventListener("scroll", () => updateCurrentPageIndicator(), { passive: true });
+window.addEventListener("resize", () => {
+  if (state.autoFit) fitWidth();
+});
+
+document.getElementById("btn-import").addEventListener("click", () => {
+  mdTextarea.value = state.markdown;
+});
+
+document.getElementById("btn-choose-file").addEventListener("click", () => {
+  mdFileInput.value = "";
+  mdFileInput.click();
+});
+
+document.getElementById("btn-load-sample").addEventListener("click", () => {
+  mdTextarea.value = SAMPLE_EXAM_MD;
+  announce("已載入範例試卷內容");
+});
+
+async function handleImportedFile(file) {
+  if (!file) return;
+  const text = await file.text();
+  if (importDialog.open) {
+    mdTextarea.value = text;
+    announce(`已讀取檔案 ${file.name}`);
+  } else {
+    state.markdown = text;
+    if (clearOnImportCheck.checked) {
+      inkManager.pages.clear();
+      inkManager.history = [];
+      inkManager.redoStack = [];
+      inkManager.emitHistory();
+    }
+    rebuildPaper({ preserveZoom: true });
+    scrollToPage(1);
+    announce(`已匯入試卷 ${file.name}`);
+  }
+}
+
+mdFileInput.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (file) handleImportedFile(file);
+});
+
+importDialog.addEventListener("close", () => {
+  const val = importDialog.returnValue;
+  importDialog.returnValue = "";
+  if (val === "apply") {
+    const text = mdTextarea.value.trim();
+    if (!text) return;
+    state.markdown = mdTextarea.value;
+    if (clearOnImportCheck.checked) {
+      inkManager.pages.clear();
+      inkManager.history = [];
+      inkManager.redoStack = [];
+      inkManager.emitHistory();
+    }
+    rebuildPaper({ preserveZoom: true });
+    scrollToPage(1);
+    announce(`已產生試卷，共 ${state.exam.totalCount} 題，${state.pages.length} 頁`);
+  }
+});
+
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => {
+  if (e.dataTransfer?.types?.includes("Files")) {
+    dragDepth++;
+    dropOverlay.hidden = false;
+  }
+});
+window.addEventListener("dragover", (e) => {
+  if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+});
+window.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropOverlay.hidden = true;
+});
+window.addEventListener("drop", (e) => {
+  if (!e.dataTransfer?.files?.length) return;
+  e.preventDefault();
+  dragDepth = 0;
+  dropOverlay.hidden = true;
+  const file = e.dataTransfer.files[0];
+  if (file && /\.(md|markdown|txt)$/i.test(file.name)) {
+    handleImportedFile(file);
+  } else {
+    announce("請拖放 .md 或 .txt 試卷檔案");
+  }
+});
+
+let isExporting = false;
+
+exportCancelBtn.addEventListener("click", (e) => {
+  if (isExporting) {
+    e.preventDefault();
+    state.exportCancelled = true;
+  }
+});
+
+document.getElementById("btn-print-vector").addEventListener("click", () => {
+  exportDialog.close();
+  setTimeout(() => {
+    window.print();
+  }, 100);
+});
+
+exportConfirmBtn.addEventListener("click", async () => {
+  if (isExporting) return;
+  isExporting = true;
+  state.exportCancelled = false;
+
+  const mode = document.querySelector('input[name="export-mode"]:checked')?.value || "annotated";
+  const scale = Number(exportScaleSelect.value) || 2;
+  const filename = exportFilenameInput.value.trim() || state.exam.title || "exam-paper";
+
+  exportConfirmBtn.disabled = true;
+  exportProgressWrap.hidden = false;
+  exportProgressBar.value = 0;
+  exportProgressPct.textContent = "0%";
+  exportProgressText.textContent = "正在初始化 PDF…";
+
+  try {
+    const outName = await exportExamToPdf({
+      pages: state.pages,
+      paperSpec: state.paperSpec,
+      inkManager,
+      filename: mode === "annotated" ? `${filename}_作答卷` : `${filename}_空白卷`,
+      includeInk: mode === "annotated",
+      scale,
+      isCancelled: () => state.exportCancelled,
+      onProgress: ({ current, total, stage }) => {
+        const pct = stage === "saving" ? 100 : Math.round(((current - 0.35) / total) * 100);
+        exportProgressBar.value = pct;
+        exportProgressPct.textContent = `${pct}%`;
+        exportProgressText.textContent =
+          stage === "saving" ? "正在打包 PDF 檔案…" : `正在繪製第 ${current} / ${total} 頁…`;
+      },
+    });
+    announce(`已下載 ${outName}`);
+    exportDialog.close();
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      announce("已取消 PDF 匯出");
+    } else {
+      console.error(err);
+      exportProgressText.textContent = "匯出失敗，請改用「列印／向量 PDF」";
+      announce("PDF 匯出失敗");
+    }
+  } finally {
+    isExporting = false;
+    exportConfirmBtn.disabled = false;
+    exportProgressWrap.hidden = true;
+    applyZoom(state.zoom);
+  }
+});
+
+window.addEventListener("keydown", (e) => {
+  const target = e.target;
+  const isEditing =
+    target instanceof HTMLElement &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable);
+  if (isEditing) return;
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    if (e.shiftKey) {
+      if (inkManager.redo()) announce("已重做筆跡");
+    } else {
+      if (inkManager.undo()) announce("已復原筆跡");
+    }
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+    e.preventDefault();
+    if (inkManager.redo()) announce("已重做筆跡");
+    return;
+  }
+
+  switch (e.key.toLowerCase()) {
+    case "p":
+      setTool("pen");
+      break;
+    case "h":
+      setTool("highlighter");
+      break;
+    case "e":
+      setTool("eraser");
+      break;
+    case "v":
+      setTool("hand");
+      break;
+    case "1":
+    case "2":
+    case "3":
+    case "4": {
+      const idx = Number(e.key) - 1;
+      const palette = inkManager.state.tool === "highlighter" ? HIGHLIGHTER_COLORS : PEN_COLORS;
+      if (inkManager.state.tool === "highlighter") {
+        inkManager.setState({ highlighterColor: palette[idx] });
+      } else {
+        inkManager.setState({ color: palette[idx] });
+        if (inkManager.state.tool !== "pen") setTool("pen");
+      }
+      syncSwatchesForTool(inkManager.state.tool);
+      break;
+    }
+    default:
+      break;
+  }
+});
+
+if (!("focusGroup" in HTMLElement.prototype)) {
+  const bar = document.getElementById("studio-toolbar");
+  const items = Array.from(bar.querySelectorAll('button, input[type="range"]'));
+  items.forEach((el, i) => (el.tabIndex = i === 0 ? 0 : -1));
+  bar.addEventListener("focusin", ({ target }) => {
+    if (items.includes(target)) {
+      items.forEach((el) => (el.tabIndex = el === target ? 0 : -1));
+    }
+  });
+  bar.addEventListener("keydown", (e) => {
+    const rtl = getComputedStyle(bar).direction === "rtl";
+    const steps = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 };
+    if (e.key in steps || e.key === "Home" || e.key === "End") {
+      if (e.target.tagName === "INPUT" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        return;
+      }
+      const idx = items.indexOf(document.activeElement);
+      if (idx === -1) return;
+      let nextIdx = idx;
+      if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = items.length - 1;
+      else nextIdx = (idx + steps[e.key] + items.length) % items.length;
+      e.preventDefault();
+      items[nextIdx].focus();
+    }
+  });
+}
+
+if (!("commandForElement" in HTMLButtonElement.prototype)) {
+  document.querySelectorAll('button[command="show-modal"][commandfor]').forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const dlg = document.getElementById(btn.getAttribute("commandfor"));
+      if (dlg && typeof dlg.showModal === "function") dlg.showModal();
+    });
+  });
+}
+
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  document.querySelectorAll('dialog[closedby="any"]').forEach((dialog) => {
+    let pressedOutside = false;
+    dialog.addEventListener("pointerdown", (e) => {
+      pressedOutside = outside(e, dialog);
+    });
+    dialog.addEventListener("pointerup", (e) => {
+      if (pressedOutside && outside(e, dialog)) dialog.close();
+    });
+  });
+}
+
+syncSettingsUI();
+setTool("pen");
+bindSettingsControls();
+rebuildPaper({ preserveZoom: false });
+if (handoff) {
+  announce(`已從 TronClass 載入試卷，共 ${state.exam.totalCount} 題`);
+}
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => {
+    rebuildPaper({ preserveZoom: true });
+  });
+}

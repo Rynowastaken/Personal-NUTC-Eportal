@@ -89,6 +89,7 @@ const AUTO_UPDATE_DOCUMENT_PAGES = new Set([
   "ais.html",
   "library.html",
   "tronclass.html",
+  "exam-paper.html",
 ]);
 const host = process.env.HOST || "0.0.0.0";
 const port = Number(process.env.PORT || 4174);
@@ -371,6 +372,10 @@ const DEFAULT_CSP =
 // videos from YouTube.
 const TRONCLASS_CSP =
   "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' https://www.youtube.com https://s.ytimg.com; img-src 'self' data: blob: https://i.ytimg.com; connect-src 'self'; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; base-uri 'none'; frame-ancestors 'none'";
+// Exam Paper Studio allows Google Fonts (with local CJK serif fallbacks) and
+// strictly keeps scripts same-origin via vendored jsPDF/html2canvas bundles.
+const EXAM_PAPER_CSP =
+  "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: blob:; connect-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'";
 
 async function serveStatic(req, res, pathname, { csp = DEFAULT_CSP, requestUrl: providedRequestUrl = null } = {}) {
   const relative =
@@ -1808,6 +1813,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/library" || url.pathname.startsWith("/library/")) {
       if (req.method === "GET" || req.method === "HEAD") {
         await serveStatic(req, res, "/library.html");
+        return;
+      }
+      sendError(res, 404, "Not found.");
+      return;
+    }
+
+    if (url.pathname === "/exam-paper" || url.pathname === "/exam-paper/") {
+      if (req.method === "GET" || req.method === "HEAD") {
+        await serveStatic(req, res, "/exam-paper.html", { csp: EXAM_PAPER_CSP });
         return;
       }
       sendError(res, 404, "Not found.");
