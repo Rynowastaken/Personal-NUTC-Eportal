@@ -271,8 +271,26 @@ function signedOut(response) {
   return [301, 302, 303].includes(response.status) && /login|cas|sso/i.test(location);
 }
 
+const SESSION_REJECT_403_RE =
+  /(login|sso|cas|csrf|session|unauthoriz|expired|not\s+authenticated|請先登入|尚未登入|重新登入|登入逾期)/i;
+
+export async function shouldRetryTronclass403(response, method = "GET") {
+  if (!response || response.status !== 403) return false;
+  const normalizedMethod = String(method || "GET").toUpperCase();
+  if (normalizedMethod !== "GET" && normalizedMethod !== "HEAD") return false;
+  const contentType = String(response.headers?.get?.("content-type") || "");
+  if (contentType.includes("text/html")) return true;
+  try {
+    const sample = (await response.clone().text()).slice(0, 2048).trim();
+    if (!sample) return true;
+    return SESSION_REJECT_403_RE.test(sample);
+  } catch {
+    return false;
+  }
+}
+
 // One upstream call that signs in again once if TronClass has dropped the
-// session.
+// session (401, login redirect, or stale-session 403 on idempotent reads).
 async function withSession(url, options) {
   await loadJar();
   if (!jar.length) await signIn();
@@ -281,6 +299,15 @@ async function withSession(url, options) {
     await response.body?.cancel();
     await signIn();
     response = await upstream(url, options);
+  } else if (await shouldRetryTronclass403(response, options?.method)) {
+    console.log("[tronclass] 403 looked like stale session; refreshing session once");
+    try {
+      await signIn();
+      await response.body?.cancel();
+      response = await upstream(url, options);
+    } catch {
+      // Keep the original 403 if speculative re-authentication fails (e.g., ePortal itself expired).
+    }
   }
   return response;
 }
