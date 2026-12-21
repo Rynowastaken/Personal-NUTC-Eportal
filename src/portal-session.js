@@ -1478,6 +1478,23 @@ async function syncModulesFromDashboardPage(page) {
   }
 }
 
+async function waitForDashboardReady(page, timeoutMs = 8_000) {
+  await Promise.race([
+    page
+      .locator(STUDENT_BUTTON_SELECTOR)
+      .waitFor({ state: "attached", timeout: timeoutMs })
+      .catch(() => {}),
+    page
+      .waitForURL(
+        (url) =>
+          url.hostname !== "eportal.nutc.edu.tw" ||
+          !url.pathname.startsWith("/nutc_dashboard/"),
+        { timeout: timeoutMs },
+      )
+      .catch(() => {}),
+  ]);
+}
+
 async function inspectServerPortalSession({ timeout = 30_000 } = {}) {
   if (!(await profileExists())) {
     return {
@@ -1513,22 +1530,10 @@ async function inspectServerPortalSession({ timeout = 30_000 } = {}) {
       };
     }
 
-    // Return as soon as the authenticated marker appears or ePortal redirects
-    // away from the dashboard. Keep the old 1.5 s window only as a fallback.
-    await Promise.race([
-      page
-        .locator(STUDENT_BUTTON_SELECTOR)
-        .waitFor({ state: "attached", timeout: 1_500 })
-        .catch(() => {}),
-      page
-        .waitForURL(
-          (url) =>
-            url.hostname !== "eportal.nutc.edu.tw" ||
-            !url.pathname.startsWith("/nutc_dashboard/"),
-          { timeout: 1_500 },
-        )
-        .catch(() => {}),
-    ]);
+    // Return immediately as soon as the authenticated marker attaches or
+    // ePortal redirects away; allow up to 8s during university slowdowns so
+    // transient latency never triggers a false needs-login redirect.
+    await waitForDashboardReady(page, 8_000);
 
     const current = new URL(page.url());
     const hasStudentButton =
@@ -1994,6 +1999,10 @@ export async function createModuleHandoff(
           waitUntil: "domcontentloaded",
           timeout,
         });
+
+      if (!dashFailure) {
+        await waitForDashboardReady(dashboard, 5_000);
+      }
 
       const loggedIn =
         !dashFailure &&
@@ -3200,6 +3209,10 @@ export async function openAisWithServerSession({
         waitUntil: "domcontentloaded",
         timeout: 30_000,
       });
+
+    if (!dashFailure) {
+      await waitForDashboardReady(page, 5_000);
+    }
 
     const loggedIn =
       !dashFailure &&
