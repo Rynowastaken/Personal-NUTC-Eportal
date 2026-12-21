@@ -128,6 +128,32 @@ export async function exportExamToPdf({
           clonedDoc.body.style.margin = "0";
           clonedDoc.body.style.padding = "0";
           clonedDoc.body.style.background = bgColor;
+
+          // Inline already-loaded same-origin CSS directly into the html2canvas clone
+          // so about:blank iframes never hit MIME/referrer/CSP failures re-fetching CSS.
+          let inlinedCss = "";
+          for (const sheet of Array.from(document.styleSheets)) {
+            try {
+              const rules = sheet.cssRules;
+              if (!rules) continue;
+              for (const rule of Array.from(rules)) {
+                inlinedCss += rule.cssText + "\n";
+              }
+            } catch {
+              // Skip cross-origin stylesheets (e.g. Google Fonts) safely
+            }
+          }
+          if (inlinedCss) {
+            clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+              const href = link.getAttribute("href") || "";
+              if (href.startsWith("/") || href.startsWith(location.origin)) {
+                link.remove();
+              }
+            });
+            const styleEl = clonedDoc.createElement("style");
+            styleEl.textContent = inlinedCss;
+            clonedDoc.head.appendChild(styleEl);
+          }
         },
       });
 

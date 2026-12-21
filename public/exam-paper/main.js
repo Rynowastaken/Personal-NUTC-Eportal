@@ -10,16 +10,21 @@ const HANDOFF_KEY = "nutc-exam-paper-handoff:v1";
 
 const IS_COMPACT_VIEWPORT = typeof window !== "undefined" && window.innerWidth < 720;
 
-const DEFAULT_SETTINGS = {
+const responsiveLayoutDefaults = () => ({
   paperSize: IS_COMPACT_VIEWPORT ? "A4" : "B4",
   columns: IS_COMPACT_VIEWPORT ? 1 : 2,
+  bindingLine: !IS_COMPACT_VIEWPORT,
+});
+
+const DEFAULT_SETTINGS = {
+  ...responsiveLayoutDefaults(),
+  userPickedLayout: false,
   optionStyle: "alpha",
   scratchSpace: "normal",
   scratchGuide: "none",
   showAnswerGrid: "top",
   paperTone: "warm",
   classicFrame: true,
-  bindingLine: !IS_COMPACT_VIEWPORT,
   showAnswerBrackets: true,
   showQuestionMeta: true,
   sensitivity: "standard",
@@ -97,12 +102,17 @@ const queryCourseId = urlParams.get("course") || "";
 const queryExamId = urlParams.get("exam") || "";
 const querySubmissionId = urlParams.get("submission") || "";
 
+const initialSettings = { ...DEFAULT_SETTINGS, ...(saved?.settings || {}) };
+if (!initialSettings.userPickedLayout) {
+  Object.assign(initialSettings, responsiveLayoutDefaults());
+}
+
 const state = {
   markdown: handoff?.markdown || saved?.markdown || "",
-  settings: { ...DEFAULT_SETTINGS, ...(saved?.settings || {}) },
+  settings: initialSettings,
   exam: null,
   pages: [],
-  paperSpec: PAPER_SPECS[DEFAULT_SETTINGS.paperSize] || PAPER_SPECS.B4,
+  paperSpec: PAPER_SPECS[initialSettings.paperSize] || PAPER_SPECS.B4,
   zoom: 1,
   autoFit: true,
   currentPage: 1,
@@ -375,6 +385,9 @@ function bindSettingsControls() {
   const bindSelect = (id, key, parse = (v) => v, rerender = true) => {
     document.getElementById(id).addEventListener("change", (e) => {
       state.settings[key] = parse(e.target.value);
+      if (key === "paperSize" || key === "columns") {
+        state.settings.userPickedLayout = true;
+      }
       if (key === "sensitivity") {
         inkManager.setState({ sensitivity: state.settings.sensitivity });
       }

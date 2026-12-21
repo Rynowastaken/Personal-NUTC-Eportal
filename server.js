@@ -1828,6 +1828,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (url.pathname === "/favicon.ico") {
+      res.writeHead(204, { "Cache-Control": "public, max-age=86400" });
+      res.end();
+      return;
+    }
+
     if (url.pathname.startsWith("/api/")) {
       sendError(res, 404, "API route not found.");
       return;
