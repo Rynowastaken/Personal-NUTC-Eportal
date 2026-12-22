@@ -492,6 +492,31 @@ textarea:focus-visible {
   height: 15px;
 }
 
+.pop-stylus-bind {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e6e2d9;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pop-stylus-row {
+  display: flex;
+  gap: 6px;
+}
+
+.pop-stylus-row button {
+  flex: 1;
+}
+
+.pop-stylus-status {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
 .pop-actions {
   margin-top: 14px;
   padding-top: 12px;
@@ -1673,6 +1698,10 @@ body.tool-highlighter .ink-canvas {
 
 body.palm-rejection .ink-canvas {
   touch-action: pan-x pan-y pinch-zoom;
+}
+
+body.palm-rejection .ink-canvas.pen-active {
+  touch-action: none;
 }
 
 /* ==========================================================================

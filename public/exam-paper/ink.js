@@ -205,10 +205,12 @@ function hitTestStroke(stroke, x, y, radius) {
  * Manages ink state, canvases, undo/redo history, and pointer interaction across all pages.
  */
 export class InkManager {
-  constructor({ onChange, onPressure, onHistoryChange } = {}) {
+  constructor({ onChange, onPressure, onHistoryChange, onStylusButton } = {}) {
     this.onChange = onChange || (() => {});
     this.onPressure = onPressure || (() => {});
     this.onHistoryChange = onHistoryChange || (() => {});
+    this.onStylusButton = onStylusButton || (() => {});
+    this.hoverButtons = new Map();
 
     // Normalized coordinates in page logical CSS pixels (base zoom = 1)
     // Map<pageIndex, { strokes: Stroke[], undone: Stroke[] }>
@@ -388,11 +390,50 @@ export class InkManager {
       }
     });
 
+    const markPenPresent = () => {
+      this.lastPenActivityAt = performance.now();
+      canvas.classList.add('pen-active');
+      clearTimeout(this._penIdleTimer);
+      this._penIdleTimer = setTimeout(() => {
+        if (!this.activeDraw) {
+          canvas.classList.remove('pen-active');
+        }
+      }, 650);
+    };
+
+    // On Android WebView (Via Browser) & iPadOS, prevent touch scrolling while a pen
+    // is actively hovering or drawing, while letting fingers scroll naturally when palmRejection is on.
+    const onTouchGuard = (e) => {
+      const touches = e.touches;
+      const isStylusTouch =
+        touches &&
+        touches.length > 0 &&
+        Array.from(touches).some((t) => t.touchType === 'stylus');
+      const penRecentlyActive =
+        this.activeDraw?.isRealPen || performance.now() - (this.lastPenActivityAt || 0) < 450;
+      if (isStylusTouch || penRecentlyActive) {
+        if (e.cancelable) e.preventDefault();
+      }
+    };
+    canvas.addEventListener('touchstart', onTouchGuard, { passive: false });
+    canvas.addEventListener('touchmove', onTouchGuard, { passive: false });
+
     canvas.addEventListener('pointerdown', (e) => {
       if (this.state.tool === 'hand') return;
+      if (e.pointerType === 'pen') {
+        markPenPresent();
+      } else {
+        // Strict finger/palm rejection: when enabled, ONLY real stylus ('pen') may draw.
+        if (this.state.palmRejection) return;
+        // Automatic palm rejection: ignore finger/palm touches while a stylus is actively drawing or just lifted.
+        if (
+          e.pointerType === 'touch' &&
+          (this.activeDraw?.isRealPen || performance.now() - (this.lastPenActivityAt || 0) < 450)
+        ) {
+          return;
+        }
+      }
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      // Palm rejection: ignore touch events when pen-only mode is enabled
-      if (this.state.palmRejection && e.pointerType === 'touch') return;
 
       e.preventDefault();
       try {
@@ -403,10 +444,15 @@ export class InkManager {
 
       // Stylus button handling:
       // - Eraser bitmask (buttons & 32) or button === 5 (tail/eraser button; handles 33 = contact + eraser)
-      // - Barrel / primary side button (buttons & 2) or button === 2 (common on Xiaomi Smart Pen, S-Pen, Wacom)
+      // - Barrel / primary / auxiliary side button (buttons & 2, buttons & 4, button === 2, button === 1)
       const isStylusEraser =
         e.pointerType === 'pen' &&
-        ((e.buttons & 32) !== 0 || e.button === 5 || (e.buttons & 2) !== 0 || e.button === 2);
+        ((e.buttons & 32) !== 0 ||
+          e.button === 5 ||
+          (e.buttons & 2) !== 0 ||
+          e.button === 2 ||
+          (e.buttons & 4) !== 0 ||
+          e.button === 1);
       const effectiveTool = isStylusEraser ? 'eraser' : this.state.tool;
       const isRealPen =
         e.pointerType === 'pen' || (e.pressure > 0 && e.pressure !== 0.5 && e.pressure !== 1);
@@ -417,6 +463,7 @@ export class InkManager {
           pageIndex,
           pointerId: e.pointerId,
           tool: 'eraser',
+          isRealPen,
           erasedBatch: [],
         };
         handleEraserAt(pt);
@@ -454,6 +501,21 @@ export class InkManager {
     });
 
     canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'pen') {
+        markPenPresent();
+      }
+      // Detect hover-tap stylus side button (pressing side button while hovering above screen)
+      if (!this.activeDraw && e.pointerType === 'pen') {
+        const sideMask = 2 | 4 | 32;
+        const prev = this.hoverButtons.get(e.pointerId) || 0;
+        const cur = e.buttons & sideMask;
+        this.hoverButtons.set(e.pointerId, cur);
+        if (cur !== 0 && prev === 0) {
+          this.onStylusButton({ source: 'hover', button: e.button, buttons: e.buttons });
+        }
+        return;
+      }
+
       if (!this.activeDraw) return;
       if (this.activeDraw.pageIndex !== pageIndex) return;
       if (this.activeDraw.pointerId !== e.pointerId) return;

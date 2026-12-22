@@ -20,7 +20,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/exam-paper.css?v=3" />
+    <link rel="stylesheet" href="/exam-paper.css?v=4" />
   </head>
   <body>
     <header class="app-chrome" id="app-chrome">
@@ -289,6 +289,16 @@
         </label>
       </div>
 
+      <div class="pop-stylus-bind">
+        <div class="pop-stylus-row">
+          <button type="button" class="btn-primary-soft" id="btn-bind-pen">偵測小米筆／側鍵</button>
+          <button type="button" class="btn-subtle" id="btn-clear-pen-bind" hidden>清除綁定</button>
+        </div>
+        <p class="pop-stylus-status" id="pen-bind-status">
+          支援側鍵按住擦除、懸停按鍵切換；若 Via 瀏覽器以按鍵送出可點此偵測綁定。
+        </p>
+      </div>
+
       <div class="pop-actions">
         <button type="button" class="btn-subtle" id="btn-clear-page">清除本頁筆跡</button>
         <button type="button" class="btn-danger-outline" id="btn-clear-all">清除全部筆跡</button>
@@ -444,6 +454,6 @@
 
     <script src="/vendor/exam-paper/html2canvas.min.js"></script>
     <script src="/vendor/exam-paper/jspdf.umd.min.js"></script>
-    <script type="module" src="/exam-paper/main.js?v=4"></script>
+    <script type="module" src="/exam-paper/main.js?v=5"></script>
   </body>
 </html>

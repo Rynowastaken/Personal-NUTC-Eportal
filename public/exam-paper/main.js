@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS = {
   showQuestionMeta: true,
   sensitivity: "standard",
   palmRejection: false,
+  penButtonKey: "",
 };
 
 const PEN_COLORS = ["#1a3668", "#1f2328", "#b91c1c", "#166534"];
@@ -188,10 +189,28 @@ const inkManager = new InkManager({
       pressureLabel.textContent = "筆壓";
     }
   },
+  onStylusButton: () => {
+    toggleStylusEraser();
+  },
 });
 
 if (!handoff && saved?.ink) {
   inkManager.importData(saved.ink);
+}
+
+let lastDrawingTool = "pen";
+
+function toggleStylusEraser() {
+  if (inkManager.state.tool === "eraser") {
+    setTool(lastDrawingTool || "pen");
+    announce("已切回手寫筆");
+  } else {
+    if (inkManager.state.tool === "pen" || inkManager.state.tool === "highlighter") {
+      lastDrawingTool = inkManager.state.tool;
+    }
+    setTool("eraser");
+    announce("已切換為橡皮擦");
+  }
 }
 
 function syncSwatchesForTool(tool) {
@@ -219,6 +238,9 @@ function syncSwatchesForTool(tool) {
 }
 
 function setTool(tool) {
+  if (tool === "pen" || tool === "highlighter") {
+    lastDrawingTool = tool;
+  }
   inkManager.setState({ tool });
   document.querySelectorAll(".tool-btn").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.tool === tool));
@@ -425,6 +447,94 @@ function bindSettingsControls() {
   bindCheck("opt-brackets", "showAnswerBrackets");
   bindCheck("opt-qmeta", "showQuestionMeta");
   bindCheck("opt-palm", "palmRejection", (checked) => setPalmRejection(checked));
+
+  // Stylus button detector & binder (for Xiaomi Smart Pen / Via Browser)
+  const bindPenBtn = document.getElementById("btn-bind-pen");
+  const clearPenBindBtn = document.getElementById("btn-clear-pen-bind");
+  const penBindStatus = document.getElementById("pen-bind-status");
+  let penListenCleanup = null;
+
+  const updatePenBindStatus = () => {
+    if (!penBindStatus) return;
+    if (state.settings.penButtonKey) {
+      penBindStatus.textContent = `已綁定按鍵：${state.settings.penButtonKey}（按下可切換手寫筆／橡皮擦）`;
+      if (clearPenBindBtn) clearPenBindBtn.hidden = false;
+    } else {
+      penBindStatus.textContent =
+        "支援側鍵按住擦除、懸停按鍵切換；若 Via 瀏覽器以按鍵送出可點此偵測綁定。";
+      if (clearPenBindBtn) clearPenBindBtn.hidden = true;
+    }
+  };
+  updatePenBindStatus();
+
+  if (clearPenBindBtn) {
+    clearPenBindBtn.addEventListener("click", () => {
+      state.settings.penButtonKey = "";
+      saveNow();
+      updatePenBindStatus();
+      announce("已清除觸控筆按鍵綁定");
+    });
+  }
+
+  if (bindPenBtn && penBindStatus) {
+    bindPenBtn.addEventListener("click", () => {
+      if (penListenCleanup) {
+        penListenCleanup();
+        updatePenBindStatus();
+        return;
+      }
+      bindPenBtn.textContent = "等待按鍵中…（點此取消）";
+      penBindStatus.textContent =
+        "請按一下小米筆側鍵（懸停或輕觸畫面皆可），10 秒內將自動顯示瀏覽器收到的訊號…";
+
+      const stopListening = () => {
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("pointerdown", onPointer, true);
+        window.removeEventListener("pointermove", onPointer, true);
+        clearTimeout(timeoutId);
+        bindPenBtn.textContent = "偵測小米筆／側鍵";
+        penListenCleanup = null;
+      };
+
+      const onKey = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const token =
+          ev.code && ev.code !== "Unidentified"
+            ? ev.code
+            : ev.key && ev.key !== "Unidentified"
+              ? ev.key
+              : `keyCode:${ev.keyCode}`;
+        state.settings.penButtonKey = token;
+        saveNow();
+        stopListening();
+        updatePenBindStatus();
+        announce(`已綁定觸控筆按鍵 ${token}`);
+      };
+
+      const onPointer = (ev) => {
+        if (ev.pointerType !== "pen") return;
+        const sideMask = 2 | 4 | 32;
+        if ((ev.buttons & sideMask) !== 0 || ev.button === 1 || ev.button === 2 || ev.button === 5) {
+          ev.preventDefault();
+          stopListening();
+          penBindStatus.textContent = `已偵測到原生觸控筆側鍵（pointerType=${ev.pointerType}, button=${ev.button}, buttons=${ev.buttons}），已自動啟用！`;
+          announce("已偵測到原生觸控筆側鍵");
+        }
+      };
+
+      const timeoutId = setTimeout(() => {
+        stopListening();
+        penBindStatus.textContent =
+          "10 秒內未收到任何訊號：Via 瀏覽器或 HyperOS 可能在系統層攔截了小米筆按鍵（可到「設定 → 觸控筆」關閉全域捷徑，或改用 Chrome／Edge）。";
+      }, 10_000);
+
+      penListenCleanup = stopListening;
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("pointerdown", onPointer, true);
+      window.addEventListener("pointermove", onPointer, true);
+    });
+  }
 
   let pendingClearAction = null;
 
@@ -706,6 +816,24 @@ window.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
     e.preventDefault();
     if (inkManager.redo()) announce("已重做筆跡");
+    return;
+  }
+
+  const bound = state.settings.penButtonKey;
+  const keyToken =
+    e.code && e.code !== "Unidentified"
+      ? e.code
+      : e.key && e.key !== "Unidentified"
+        ? e.key
+        : `keyCode:${e.keyCode}`;
+  if (
+    (bound && (keyToken === bound || e.key === bound || e.code === bound)) ||
+    e.key === "F18" ||
+    e.key === "F19" ||
+    e.key === "F20"
+  ) {
+    e.preventDefault();
+    toggleStylusEraser();
     return;
   }
 
