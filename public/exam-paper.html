@@ -20,7 +20,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/exam-paper.css?v=4" />
+    <link rel="stylesheet" href="/exam-paper.css?v=5" />
   </head>
   <body>
     <header class="app-chrome" id="app-chrome">
@@ -186,6 +186,7 @@
     </header>
 
     <p role="status" class="sr-only" id="status-announcer"></p>
+    <div class="gesture-toast" id="gesture-toast" aria-hidden="true"></div>
 
     <div id="settings-popover" popover class="settings-popover" aria-label="試卷排版與手寫設定">
       <div class="pop-header">
@@ -290,6 +291,10 @@
         <label class="pop-check">
           <input type="checkbox" id="opt-xiaomi-keys" checked />
           <span>小米筆側鍵（攔截翻頁鍵切換橡皮擦／螢光筆）</span>
+        </label>
+        <label class="pop-check">
+          <input type="checkbox" id="opt-gestures" checked />
+          <span>多指手勢（雙指點復原・三指點重做・三指左／右滑換橡皮擦／螢光筆・四指點換橡皮擦）</span>
         </label>
       </div>
 
@@ -458,6 +463,6 @@
 
     <script src="/vendor/exam-paper/html2canvas.min.js"></script>
     <script src="/vendor/exam-paper/jspdf.umd.min.js"></script>
-    <script type="module" src="/exam-paper/main.js?v=7"></script>
+    <script type="module" src="/exam-paper/main.js?v=8"></script>
   </body>
 </html>

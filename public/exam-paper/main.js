@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS = {
   sensitivity: "standard",
   palmRejection: false,
   xiaomiPenKeys: true,
+  touchGestures: true,
   penButtonKey: "",
 };
 
@@ -257,18 +258,33 @@ if (initialInk) {
   inkManager.importData(initialInk);
 }
 
+const gestureToastEl = document.getElementById("gesture-toast");
+let gestureToastTimer = null;
+
+function showGestureToast(msg) {
+  if (!gestureToastEl) return;
+  gestureToastEl.textContent = msg;
+  gestureToastEl.classList.add("visible");
+  clearTimeout(gestureToastTimer);
+  gestureToastTimer = setTimeout(() => {
+    gestureToastEl.classList.remove("visible");
+  }, 950);
+}
+
 let lastDrawingTool = "pen";
 
 function toggleStylusEraser() {
   if (inkManager.state.tool === "eraser") {
     setTool(lastDrawingTool || "pen");
     announce("已切回手寫筆");
+    showGestureToast("已切回手寫筆");
   } else {
     if (inkManager.state.tool === "pen" || inkManager.state.tool === "highlighter") {
       lastDrawingTool = inkManager.state.tool;
     }
     setTool("eraser");
     announce("已切換為橡皮擦");
+    showGestureToast("已切換為橡皮擦");
   }
 }
 
@@ -276,9 +292,11 @@ function toggleStylusHighlighter() {
   if (inkManager.state.tool === "highlighter") {
     setTool("pen");
     announce("已切回手寫筆");
+    showGestureToast("已切回手寫筆");
   } else {
     setTool("highlighter");
     announce("已切換為螢光筆");
+    showGestureToast("已切換為螢光筆");
   }
 }
 
@@ -470,6 +488,8 @@ function syncSettingsUI() {
   document.getElementById("opt-palm").checked = state.settings.palmRejection;
   const xiaomiKeysEl = document.getElementById("opt-xiaomi-keys");
   if (xiaomiKeysEl) xiaomiKeysEl.checked = state.settings.xiaomiPenKeys !== false;
+  const gesturesEl = document.getElementById("opt-gestures");
+  if (gesturesEl) gesturesEl.checked = state.settings.touchGestures !== false;
   inkManager.setState({ sensitivity: state.settings.sensitivity });
   setPalmRejection(state.settings.palmRejection);
 }
@@ -521,6 +541,7 @@ function bindSettingsControls() {
   bindCheck("opt-qmeta", "showQuestionMeta");
   bindCheck("opt-palm", "palmRejection", (checked) => setPalmRejection(checked));
   bindCheck("opt-xiaomi-keys", "xiaomiPenKeys", () => {});
+  bindCheck("opt-gestures", "touchGestures", () => {});
 
   // Stylus button detector & binder (for Xiaomi Smart Pen / Via Browser)
   const bindPenBtn = document.getElementById("btn-bind-pen");
@@ -968,6 +989,157 @@ window.addEventListener("keydown", (e) => {
       break;
   }
 }, { capture: true });
+
+// Multi-finger touch gestures (Procreate / GoodNotes style) for tablets & Via Browser:
+// - 2-finger tap: Undo
+// - 3-finger tap: Redo
+// - 3-finger swipe left: Toggle Eraser <-> Pen
+// - 3-finger swipe right: Toggle Highlighter <-> Pen
+// - 4-finger tap: Toggle Eraser <-> Pen
+(function initTouchGestures() {
+  let g = null;
+
+  const hasStylusTouch = (list) =>
+    list && Array.from(list).some((t) => t.touchType === "stylus");
+
+  deskViewport.addEventListener(
+    "touchstart",
+    (e) => {
+      if (state.settings.touchGestures === false) return;
+      if (hasStylusTouch(e.touches) || inkManager.activeDraw?.isRealPen) {
+        g = null;
+        return;
+      }
+
+      if (!g) {
+        g = {
+          startTime: performance.now(),
+          maxFingers: e.touches.length,
+          points: new Map(),
+          cancelled: false,
+        };
+      } else {
+        g.maxFingers = Math.max(g.maxFingers, e.touches.length);
+      }
+
+      // When a 2nd+ finger lands quickly, abort any accidental dot started by finger #1
+      if (g.maxFingers >= 2 && performance.now() - g.startTime < 220) {
+        inkManager.cancelActiveTouchStroke();
+      }
+
+      for (const t of Array.from(e.changedTouches)) {
+        g.points.set(t.identifier, {
+          startX: t.clientX,
+          startY: t.clientY,
+          lastX: t.clientX,
+          lastY: t.clientY,
+        });
+      }
+    },
+    { passive: true },
+  );
+
+  deskViewport.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!g) return;
+      if (hasStylusTouch(e.touches) || inkManager.activeDraw?.isRealPen) {
+        g = null;
+        return;
+      }
+      g.maxFingers = Math.max(g.maxFingers, e.touches.length);
+      for (const t of Array.from(e.changedTouches)) {
+        const pt = g.points.get(t.identifier);
+        if (pt) {
+          pt.lastX = t.clientX;
+          pt.lastY = t.clientY;
+        }
+      }
+    },
+    { passive: true },
+  );
+
+  deskViewport.addEventListener(
+    "touchcancel",
+    () => {
+      g = null;
+    },
+    { passive: true },
+  );
+
+  deskViewport.addEventListener(
+    "touchend",
+    (e) => {
+      if (!g) return;
+      for (const t of Array.from(e.changedTouches)) {
+        const pt = g.points.get(t.identifier);
+        if (pt) {
+          pt.lastX = t.clientX;
+          pt.lastY = t.clientY;
+        }
+      }
+      if (e.touches.length > 0) return;
+
+      const session = g;
+      g = null;
+      if (state.settings.touchGestures === false || session.maxFingers < 2) return;
+
+      const duration = performance.now() - session.startTime;
+      const pts = Array.from(session.points.values());
+      if (!pts.length) return;
+
+      let maxMove = 0;
+      let sumDx = 0;
+      let sumDy = 0;
+      for (const pt of pts) {
+        const dx = pt.lastX - pt.startX;
+        const dy = pt.lastY - pt.startY;
+        maxMove = Math.max(maxMove, Math.hypot(dx, dy));
+        sumDx += dx;
+        sumDy += dy;
+      }
+      const avgDx = sumDx / pts.length;
+      const avgDy = sumDy / pts.length;
+
+      // Clean multi-finger tap
+      if (duration <= 340 && maxMove <= 26) {
+        if (session.maxFingers === 2) {
+          if (inkManager.undo()) {
+            announce("已復原筆跡");
+            showGestureToast("已復原");
+          } else {
+            showGestureToast("沒有可復原的筆跡");
+          }
+        } else if (session.maxFingers === 3) {
+          if (inkManager.redo()) {
+            announce("已重做筆跡");
+            showGestureToast("已重做");
+          } else {
+            showGestureToast("沒有可重做的筆跡");
+          }
+        } else if (session.maxFingers >= 4) {
+          toggleStylusEraser();
+        }
+        return;
+      }
+
+      // 3-finger horizontal swipe (Left = Eraser <-> Pen, Right = Highlighter <-> Pen)
+      if (
+        session.maxFingers === 3 &&
+        duration <= 520 &&
+        Math.abs(avgDx) >= 48 &&
+        Math.abs(avgDx) > Math.abs(avgDy) * 1.35
+      ) {
+        if (avgDx < 0) {
+          toggleStylusEraser();
+        } else {
+          toggleStylusHighlighter();
+        }
+      }
+    },
+    { passive: true },
+  );
+})();
 
 if (!("focusGroup" in HTMLElement.prototype)) {
   const bar = document.getElementById("studio-toolbar");

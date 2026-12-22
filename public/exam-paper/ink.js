@@ -599,6 +599,30 @@ export class InkManager {
     canvas.addEventListener('pointercancel', finishStroke);
   }
 
+  cancelActiveTouchStroke() {
+    const draw = this.activeDraw;
+    if (!draw || draw.isRealPen) return false;
+    this.activeDraw = null;
+    this.onPressure(0, 'touch', false);
+    if (draw.tool === 'eraser') {
+      if (draw.erasedBatch && draw.erasedBatch.length > 0) {
+        const strokes = this.getPageStrokes(draw.pageIndex);
+        strokes.push(...draw.erasedBatch);
+        this.redrawPage(draw.pageIndex);
+      }
+      return true;
+    }
+    if (draw.stroke) {
+      const strokes = this.getPageStrokes(draw.pageIndex);
+      const idx = strokes.findIndex((s) => s.id === draw.stroke.id);
+      if (idx !== -1) {
+        strokes.splice(idx, 1);
+        this.redrawPage(draw.pageIndex);
+      }
+    }
+    return true;
+  }
+
   canUndo() {
     return this.history.length > 0;
   }
