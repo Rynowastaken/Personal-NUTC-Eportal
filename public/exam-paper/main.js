@@ -77,12 +77,53 @@ function consumeTronclassHandoff() {
   }
 }
 
+const INK_PREFIX = "nutc-exam-paper:ink:";
+
+function computeExamKey(markdown, examId = "") {
+  if (examId) return `tc:${examId}`;
+  const m = String(markdown || "").match(/^- 測驗編號[：:]\s*(\S+)/m);
+  if (m && m[1] && m[1] !== "DEMO") return `tc:${m[1]}`;
+  const titleMatch = String(markdown || "").match(/^#\s+(.+)$/m);
+  const title = (titleMatch ? titleMatch[1] : "untitled").trim().slice(0, 60);
+  const len = String(markdown || "").length;
+  return `md:${title}:${len}`;
+}
+
+function loadInkForKey(key) {
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(INK_PREFIX + key);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function saveInkForKey(key, inkData) {
+  if (!key) return;
+  try {
+    if (inkData && Object.keys(inkData).length > 0) {
+      localStorage.setItem(INK_PREFIX + key, JSON.stringify(inkData));
+    } else {
+      localStorage.removeItem(INK_PREFIX + key);
+    }
+  } catch {
+    // Ignore quota exceeded
+  }
+}
+
 function saveNow() {
   try {
+    const inkData = inkManager.exportData();
+    if (state.examKey) {
+      saveInkForKey(state.examKey, inkData);
+    }
     const payload = {
+      examKey: state.examKey || "",
       markdown: state.markdown,
       settings: state.settings,
-      ink: inkManager.exportData(),
+      ink: inkData,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -95,6 +136,11 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 450);
 }
+
+window.addEventListener("pagehide", saveNow);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") saveNow();
+});
 
 purgeLegacyDemoCache();
 const saved = loadSession();
@@ -109,8 +155,17 @@ if (!initialSettings.userPickedLayout) {
   Object.assign(initialSettings, responsiveLayoutDefaults());
 }
 
+const initialMarkdown = handoff?.markdown || saved?.markdown || "";
+const initialExamKey =
+  queryExamId
+    ? computeExamKey("", queryExamId)
+    : initialMarkdown
+      ? computeExamKey(initialMarkdown)
+      : saved?.examKey || "";
+
 const state = {
-  markdown: handoff?.markdown || saved?.markdown || "",
+  examKey: initialExamKey,
+  markdown: initialMarkdown,
   settings: initialSettings,
   exam: null,
   pages: [],
@@ -195,8 +250,11 @@ const inkManager = new InkManager({
   },
 });
 
-if (!handoff && saved?.ink) {
-  inkManager.importData(saved.ink);
+const initialInk =
+  loadInkForKey(state.examKey) ||
+  (saved?.ink && (!saved.examKey || saved.examKey === state.examKey) ? saved.ink : null);
+if (initialInk) {
+  inkManager.importData(initialInk);
 }
 
 let lastDrawingTool = "pen";
@@ -680,12 +738,17 @@ async function handleImportedFile(file) {
     announce(`已讀取檔案 ${file.name}`);
   } else {
     state.markdown = text;
+    state.examKey = computeExamKey(text);
     if (clearOnImportCheck.checked) {
       inkManager.pages.clear();
       inkManager.history = [];
       inkManager.redoStack = [];
       inkManager.emitHistory();
+    } else {
+      const existingInk = loadInkForKey(state.examKey);
+      if (existingInk) inkManager.importData(existingInk);
     }
+    saveNow();
     rebuildPaper({ preserveZoom: true });
     scrollToPage(1);
     announce(`已匯入試卷 ${file.name}`);
@@ -704,12 +767,17 @@ importDialog.addEventListener("close", () => {
     const text = mdTextarea.value.trim();
     if (!text) return;
     state.markdown = mdTextarea.value;
+    state.examKey = computeExamKey(state.markdown);
     if (clearOnImportCheck.checked) {
       inkManager.pages.clear();
       inkManager.history = [];
       inkManager.redoStack = [];
       inkManager.emitHistory();
+    } else {
+      const existingInk = loadInkForKey(state.examKey);
+      if (existingInk) inkManager.importData(existingInk);
     }
+    saveNow();
     rebuildPaper({ preserveZoom: true });
     scrollToPage(1);
     announce(`已產生試卷，共 ${state.exam.totalCount} 題，${state.pages.length} 頁`);
@@ -1031,12 +1099,24 @@ async function loadFromTronclassQuery() {
       return lines.join("\n");
     });
 
+    const nextKey = computeExamKey("", queryExamId);
+    state.examKey = nextKey;
     state.markdown =
       [`# ${exam.title || "測驗"}`, "", ...meta, "", "---", "", ...body].join("\n").trimEnd() + "\n";
-    inkManager.pages.clear();
-    inkManager.history = [];
-    inkManager.redoStack = [];
-    inkManager.emitHistory();
+
+    // Restore any saved handwritten progress for this exact exam instead of wiping it.
+    const existingInk =
+      loadInkForKey(nextKey) ||
+      (saved?.ink && (!saved.examKey || saved.examKey === nextKey) ? saved.ink : null);
+    if (existingInk) {
+      inkManager.importData(existingInk);
+    } else {
+      inkManager.pages.clear();
+      inkManager.history = [];
+      inkManager.redoStack = [];
+      inkManager.emitHistory();
+    }
+
     saveNow();
     rebuildPaper({ preserveZoom: false });
     announce(`已從 TronClass 載入試卷，共 ${state.exam.totalCount} 題`);
