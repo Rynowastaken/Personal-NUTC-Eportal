@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS = {
   showQuestionMeta: true,
   sensitivity: "standard",
   palmRejection: false,
+  xiaomiPenKeys: true,
   penButtonKey: "",
 };
 
@@ -210,6 +211,16 @@ function toggleStylusEraser() {
     }
     setTool("eraser");
     announce("已切換為橡皮擦");
+  }
+}
+
+function toggleStylusHighlighter() {
+  if (inkManager.state.tool === "highlighter") {
+    setTool("pen");
+    announce("已切回手寫筆");
+  } else {
+    setTool("highlighter");
+    announce("已切換為螢光筆");
   }
 }
 
@@ -399,6 +410,8 @@ function syncSettingsUI() {
   document.getElementById("opt-brackets").checked = state.settings.showAnswerBrackets;
   document.getElementById("opt-qmeta").checked = state.settings.showQuestionMeta;
   document.getElementById("opt-palm").checked = state.settings.palmRejection;
+  const xiaomiKeysEl = document.getElementById("opt-xiaomi-keys");
+  if (xiaomiKeysEl) xiaomiKeysEl.checked = state.settings.xiaomiPenKeys !== false;
   inkManager.setState({ sensitivity: state.settings.sensitivity });
   setPalmRejection(state.settings.palmRejection);
 }
@@ -422,7 +435,9 @@ function bindSettingsControls() {
   };
 
   const bindCheck = (id, key, onChange) => {
-    document.getElementById(id).addEventListener("change", (e) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("change", (e) => {
       state.settings[key] = e.target.checked;
       if (onChange) {
         onChange(e.target.checked);
@@ -447,6 +462,7 @@ function bindSettingsControls() {
   bindCheck("opt-brackets", "showAnswerBrackets");
   bindCheck("opt-qmeta", "showQuestionMeta");
   bindCheck("opt-palm", "palmRejection", (checked) => setPalmRejection(checked));
+  bindCheck("opt-xiaomi-keys", "xiaomiPenKeys", () => {});
 
   // Stylus button detector & binder (for Xiaomi Smart Pen / Via Browser)
   const bindPenBtn = document.getElementById("btn-bind-pen");
@@ -826,6 +842,10 @@ window.addEventListener("keydown", (e) => {
       : e.key && e.key !== "Unidentified"
         ? e.key
         : `keyCode:${e.keyCode}`;
+
+  const isPageDown = e.key === "PageDown" || e.code === "PageDown" || e.keyCode === 34;
+  const isPageUp = e.key === "PageUp" || e.code === "PageUp" || e.keyCode === 33;
+
   if (
     (bound && (keyToken === bound || e.key === bound || e.code === bound)) ||
     e.key === "F18" ||
@@ -833,7 +853,18 @@ window.addEventListener("keydown", (e) => {
     e.key === "F20"
   ) {
     e.preventDefault();
-    toggleStylusEraser();
+    e.stopPropagation();
+    if (!e.repeat) toggleStylusEraser();
+    return;
+  }
+
+  if (state.settings.xiaomiPenKeys !== false && (isPageDown || isPageUp)) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) {
+      if (isPageDown) toggleStylusEraser();
+      else toggleStylusHighlighter();
+    }
     return;
   }
 
@@ -868,7 +899,7 @@ window.addEventListener("keydown", (e) => {
     default:
       break;
   }
-});
+}, { capture: true });
 
 if (!("focusGroup" in HTMLElement.prototype)) {
   const bar = document.getElementById("studio-toolbar");
