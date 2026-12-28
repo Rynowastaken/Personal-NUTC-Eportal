@@ -653,8 +653,64 @@ export function createLibraryMockHandler() {
     } catch {}
   };
 
+  // Sample account: due dates move with today so the reminders always show.
+  const demoDate = (days) =>
+    new Date(Date.now() + 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+  const demoLoan = (book, daysLeft) => ({
+    title: book.title,
+    author: book.author,
+    dueDate: demoDate(daysLeft),
+    dueTime: "23:59",
+    daysLeft,
+    overdue: daysLeft < 0,
+    status: "",
+    location: book.campus,
+    callNumber: book.callNumber,
+    loanDate: demoDate(daysLeft - 30),
+    renewUntil: demoDate(daysLeft + 30),
+    detailPath: book.detailPath,
+  });
+  let accountConnected = true;
+  const getAccount = () =>
+    accountConnected
+      ? {
+          connected: true,
+          expired: false,
+          fetchedAt: new Date().toISOString(),
+          sectionErrors: {},
+          loans: [demoLoan(catalog[4], 2), demoLoan(catalog[0], 12), demoLoan(catalog[7], 26)],
+          requests: [
+            {
+              type: "預約",
+              title: catalog[9].title,
+              author: catalog[9].author,
+              status: "已到館",
+              ready: true,
+              pickup: "三民總館",
+              requestDate: demoDate(-6),
+              pickupBy: demoDate(4),
+              detailPath: catalog[9].detailPath,
+            },
+          ],
+          fines: [],
+          notices: [],
+        }
+      : { connected: false, expired: false };
+
   return async (method, url, body) => {
     const p = url.pathname;
+
+    if (p === "/api/library/account") return { status: 200, body: getAccount() };
+    // The demo never asks for a login: connecting simply switches the sample back on.
+    if (p === "/api/library/account/login") {
+      accountConnected = true;
+      return { status: 200, body: { token: "demo", phase: "complete" } };
+    }
+    if (p === "/api/library/account/login/stop") return { status: 200, body: { ok: true } };
+    if (p === "/api/library/account/disconnect") {
+      accountConnected = false;
+      return { status: 200, body: getAccount() };
+    }
 
     if (p === "/api/library/overview") {
       return { status: 200, body: getOverview() };

@@ -16,6 +16,7 @@ or SSO flows while making visual-only changes.
 | `src/server-update.js` | Git update + Vite rebuild before dashboard-triggered restart |
 | `src/class-schedule.js`, `src/absence-list.js` | AIS scraping and cache |
 | `src/library-primo.js` | Guest client and parsers for the school's public Primo catalog: search, filters, copies, MARC |
+| `src/library-account.js` | Owner's library account: Microsoft 365 sign-in window, separate `.library-profile/` browser profile, read-only loans, holds, fines and notices |
 | `src/library-portal.js` | `/api/library/*` and `/library/open/*` routes, catalog and cover caches, databases, EndNote downloads |
 | `src/dashboard-preferences.js` | Appearance, shortcut and saved-book persistence |
 | `public/index.html` | Dashboard structure, landmarks, accessible dialogs |

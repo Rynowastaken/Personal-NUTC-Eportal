@@ -45,6 +45,7 @@ A new clone will **not** automatically contain your private files, because they 
 git clone https://github.com/Rynowastaken/Personal-NUTC-Eportal.git
 # Stop the app before copying persistent state!
 cp -a /path/to/old/checkout/.eportal-profile ./Personal-NUTC-Eportal/
+cp -a /path/to/old/checkout/.library-profile ./Personal-NUTC-Eportal/  # only if a library account is connected
 cp -a /path/to/old/checkout/data ./Personal-NUTC-Eportal/
 cd Personal-NUTC-Eportal
 npm install

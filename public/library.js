@@ -200,12 +200,12 @@
     const res = await fetch(url, {
       credentials: "same-origin",
       cache: "no-store",
+      ...options,
       headers: {
         Accept: "application/json",
         ...(options.body ? { "Content-Type": "application/json" } : {}),
         ...(options.headers || {}),
       },
-      ...options,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -249,6 +249,13 @@
     overview: null,
     overviewError: null,
     overviewLoading: false,
+
+    // Loans and holds stay in memory; they are never written to the page snapshot.
+    account: null,
+    accountLoading: false,
+    accountError: "",
+    accountLoadedAt: 0,
+    accountConfirmingDisconnect: false,
 
     favorites: [],
     favoritesLoaded: false,
@@ -840,6 +847,7 @@
   const menuRoot = { btn: null, panel: null };
   let activeModal = null;
   let lastFocused = null;
+  let onModalClose = null;
   let activeSelect = null;
 
   function closeModal() {
@@ -847,6 +855,9 @@
     activeModal.hidden = true;
     document.documentElement.classList.remove("modal-open");
     activeModal = null;
+    const closed = onModalClose;
+    onModalClose = null;
+    closed?.();
     if (lastFocused && typeof lastFocused.focus === "function") {
       lastFocused.focus();
     }
@@ -896,7 +907,8 @@
       role: "dialog",
       "aria-modal": "true",
       onclick: (e) => {
-        if (e.target === modalEl) closeModal();
+        // A stray click outside must not throw away a half-finished login.
+        if (e.target === modalEl && !onModalClose) closeModal();
       },
     },
     h("div", { class: "dialog wide", id: "libDialog", tabindex: "-1" }),
@@ -3178,15 +3190,512 @@
     );
   }
 
-  function renderLoansView() {
-    return renderMovedServiceView({
-      title: "借閱與預約",
-      message: "圖書館已換新系統，借閱紀錄、續借與預約請到學校的新館藏系統辦理。",
-      services: [
-        ["account", "我的借閱、續借與預約", "Microsoft 365 登入", "book"],
-        ["patron-rights", "讀者權益聲明", "首次使用前確認", "check"],
-      ],
+  // ---------------------------------------------------------------------------
+  // View: Loans, holds and fines from the owner's library account (/library/loans)
+
+  const ACCOUNT_API = "/api/library/account";
+  const ACCOUNT_STALE_MS = 5 * 60_000;
+  const LOGIN_POLL_MS = 1_200;
+
+  const LOGIN_STEPS = {
+    email: {
+      title: "輸入學校 Microsoft 365 帳號",
+      hint: "帳號為 s＋學號＋@ad1.nutc.edu.tw。",
+    },
+    password: {
+      title: "輸入密碼",
+      hint: "密碼與 ePortal 相同，會經由你的伺服器送到 Microsoft，不會保存。",
+    },
+    code: { title: "輸入驗證碼" },
+    approve: { title: "在手機上核准登入", hint: "請在 Microsoft Authenticator 輸入這個號碼。" },
+    stay: { title: "保持登入？", hint: "請選「是」，之後才不用每天重新登入。" },
+  };
+  const LOGIN_AUTOCOMPLETE = {
+    email: "username",
+    password: "current-password",
+    code: "one-time-code",
+  };
+
+  function postAccount(path, body = {}, token = "") {
+    return apiJson(`${ACCOUNT_API}${path}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
+  }
+
+  function renderIfOnLoans() {
+    if (matchRoute(new URL(location.href))?.name === "loans") render();
+  }
+
+  async function loadAccount({ refresh = false } = {}) {
+    if (state.accountLoading) return;
+    state.accountLoading = true;
+    state.accountError = "";
+    try {
+      state.account = await apiJson(`${ACCOUNT_API}${refresh ? "?refresh=1" : ""}`);
+    } catch (error) {
+      state.accountError = error?.message || "無法載入圖書館帳號資料。";
+    } finally {
+      state.accountLoading = false;
+      state.accountLoadedAt = Date.now();
+      renderIfOnLoans();
+    }
+  }
+
+  async function disconnectAccount() {
+    state.accountConfirmingDisconnect = false;
+    state.accountLoading = true;
+    render();
+    try {
+      state.account = await postAccount("/disconnect");
+      state.accountError = "";
+    } catch (error) {
+      state.accountError = error?.message || "無法中斷連接，請稍後再試。";
+    } finally {
+      state.accountLoading = false;
+      state.accountLoadedAt = Date.now();
+      renderIfOnLoans();
+    }
+  }
+
+  /** Shows Microsoft's sign-in, one step at a time, inside this page. */
+  function openAccountLogin() {
+    lastFocused = document.activeElement;
+    const dialog = modalEl.querySelector("#libDialog");
+    const body = h("div", { class: "dialog-body account-login", "aria-live": "polite" });
+    let token = "";
+    let closed = false;
+    let timer = null;
+
+    const showWaiting = (text) =>
+      replaceNodes(body, h("div", { class: "loading account-login-bar" }), h("p", { class: "meta" }, text));
+
+    const showError = (message) =>
+      replaceNodes(
+        body,
+        h("div", { class: "notice danger" }, icon("alert"), h("span", null, message)),
+        h(
+          "div",
+          { class: "actions" },
+          h("button", { class: "btn primary", type: "button", onclick: () => void start() }, "重新開始"),
+          h("button", { class: "btn", type: "button", onclick: closeModal }, "關閉"),
+        ),
+      );
+
+    const pollSoon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        apiJson(`${ACCOUNT_API}/login`, { headers: { Authorization: `Bearer ${token}` } })
+          .then(show)
+          .catch(fail);
+      }, LOGIN_POLL_MS);
+    };
+
+    function fail(error) {
+      if (closed) return;
+      clearTimeout(timer);
+      showError(error?.message || "登入視窗發生問題，請重新開始。");
+    }
+
+    function submit(step, choice) {
+      const fields = {};
+      for (const field of step.fields) {
+        const input = body.querySelector(`#login-${field.key}`);
+        if (input) fields[field.key] = field.kind === "checkbox" ? input.checked : input.value;
+      }
+      showWaiting("正在送出…");
+      postAccount("/login/action", { stepId: step.stepId, fields, choice }, token).then(show).catch(fail);
+    }
+
+    function showStep(step) {
+      const copy = LOGIN_STEPS[step.kind] || {};
+      const primary = step.choices.find((choice) => choice.primary);
+      const form = h(
+        "form",
+        {
+          class: "account-login-form",
+          onsubmit: (e) => {
+            e.preventDefault();
+            submit(step, primary?.key);
+          },
+        },
+        h("h3", null, copy.title || step.heading),
+        copy.hint ? h("p", { class: "meta" }, copy.hint) : null,
+        step.kind === "stay" ? null : step.details.map((text) => h("p", { class: "meta" }, text)),
+        step.displayNumber ? h("div", { class: "account-login-number" }, step.displayNumber) : null,
+        step.alerts.map((text) =>
+          h("div", { class: "notice danger", role: "alert" }, icon("alert"), h("span", null, text)),
+        ),
+        step.fields.map((field) => {
+          const id = `login-${field.key}`;
+          if (field.kind === "checkbox") {
+            return h(
+              "label",
+              { class: "account-login-check", for: id },
+              h("input", { id, type: "checkbox" }),
+              field.label || "記住這個選擇",
+            );
+          }
+          return h(
+            "div",
+            { class: "field" },
+            h("label", { for: id }, field.label || copy.title || "輸入"),
+            h("input", {
+              id,
+              class: "input",
+              type: field.kind === "password" ? "password" : field.kind === "email" ? "email" : "text",
+              inputmode: field.kind === "code" ? "numeric" : null,
+              autocomplete: LOGIN_AUTOCOMPLETE[field.kind] || "off",
+              autocapitalize: "none",
+              spellcheck: "false",
+            }),
+          );
+        }),
+        h(
+          "div",
+          { class: primary ? "actions" : "actions account-login-options" },
+          primary ? h("button", { class: "btn primary", type: "submit" }, primary.label) : null,
+          step.choices
+            .filter((choice) => choice !== primary)
+            .map((choice) =>
+              h(
+                "button",
+                { class: "btn", type: "button", onclick: () => submit(step, choice.key) },
+                choice.label,
+              ),
+            ),
+        ),
+      );
+      replaceNodes(body, form);
+      form.querySelector(".input")?.focus({ preventScroll: true });
+    }
+
+    let shown = "";
+    function show(reply) {
+      if (closed) return;
+      if (reply.phase === "complete") {
+        // Already finished on the server, so closing has nothing to cancel.
+        token = "";
+        closeModal();
+        state.account = null;
+        void loadAccount();
+        renderIfOnLoans();
+        return;
+      }
+      if (reply.phase !== "ready") {
+        shown = "";
+        showWaiting(reply.phase === "starting" ? "正在開啟 Microsoft 登入頁…" : "正在等待 Microsoft…");
+        pollSoon();
+        return;
+      }
+      const waiting = !reply.step.fields.some((field) => field.kind !== "checkbox");
+      const next = JSON.stringify(reply.step);
+      // While waiting for the phone, repeat polls must not redraw the buttons.
+      if (!waiting || next !== shown || !body.querySelector("form")) showStep(reply.step);
+      shown = next;
+      if (waiting) pollSoon();
+    }
+
+    async function start() {
+      showWaiting("正在開啟 Microsoft 登入頁…");
+      try {
+        const reply = await postAccount("/login");
+        if (closed) {
+          void postAccount("/login/stop", {}, reply.token).catch(() => {});
+          return;
+        }
+        token = reply.token;
+        show(reply);
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    replaceNodes(
+      dialog,
+      h(
+        "div",
+        { class: "dialog-head" },
+        h("h2", { class: "dialog-title" }, "連接圖書館帳號"),
+        h(
+          "button",
+          { class: "dialog-close", type: "button", "aria-label": "取消登入", onclick: closeModal },
+          icon("x"),
+        ),
+      ),
+      body,
+    );
+    modalEl.hidden = false;
+    document.documentElement.classList.add("modal-open");
+    activeModal = modalEl;
+    onModalClose = () => {
+      closed = true;
+      clearTimeout(timer);
+      if (token) void postAccount("/login/stop", {}, token).catch(() => {});
+    };
+    dialog.focus({ preventScroll: true });
+    void start();
+  }
+
+  function formatAccountDate(value) {
+    const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return match ? `${match[1]}/${Number(match[2])}/${Number(match[3])}` : value || "";
+  }
+
+  function dueChip(loan) {
+    if (loan.overdue) return h("span", { class: "chip urgent" }, "已逾期");
+    if (loan.daysLeft == null) return null;
+    if (loan.daysLeft === 0) return h("span", { class: "chip urgent" }, "今天到期");
+    return h(
+      "span",
+      { class: loan.daysLeft <= 3 ? "chip soon" : "chip" },
+      `剩 ${loan.daysLeft} 天`,
+    );
+  }
+
+  function accountRow({ ic, title, lines, end, item }) {
+    const content = [
+      h("div", { class: "row-icon" }, icon(ic)),
+      h(
+        "div",
+        { class: "account-row-text" },
+        h("div", { class: "row-title" }, title),
+        lines.filter(Boolean).map((line) => h("div", { class: "row-sub" }, line)),
+      ),
+      h("div", { class: "row-end" }, end),
+    ];
+    if (!item?.detailPath) return h("div", { class: "row" }, content);
+    const id = item.detailPath.match(/99\d{8,20}$/)?.[0] || "";
+    return h(
+      "button",
+      {
+        class: "row",
+        type: "button",
+        onclick: () =>
+          openBookModal({ id, title: item.title, author: item.author, detailPath: item.detailPath }),
+      },
+      content,
+    );
+  }
+
+  function accountSection(title, items, error, emptyText, renderItem) {
+    return h(
+      "section",
+      { class: "section" },
+      h(
+        "div",
+        { class: "section-head" },
+        h("h2", null, title, error ? null : h("span", { class: "count" }, `(${items.length})`)),
+      ),
+      error
+        ? h("div", { class: "notice danger" }, icon("alert"), h("span", null, error))
+        : items.length
+          ? h("div", { class: "list" }, items.map(renderItem))
+          : h("div", { class: "list empty" }, emptyText),
+    );
+  }
+
+  function renderAccountData(account) {
+    const errors = account.sectionErrors || {};
+    const joined = (...parts) => parts.filter(Boolean).join(" · ");
+    return [
+      account.notices.length
+        ? h(
+            "section",
+            { class: "section" },
+            account.notices.map((text) =>
+              h("div", { class: "notice" }, icon("alert"), h("span", null, text)),
+            ),
+          )
+        : null,
+      errors.notices
+        ? h("div", { class: "notice danger" }, icon("alert"), h("span", null, `無法載入圖書館通知：${errors.notices}`))
+        : null,
+      accountSection("借閱中", account.loans, errors.loans, "目前沒有借閱中的館藏。", (loan) =>
+        accountRow({
+          ic: "book",
+          title: loan.title,
+          lines: [
+            joined(loan.author, loan.callNumber),
+            joined(
+              loan.dueDate && `到期 ${formatAccountDate(loan.dueDate)} ${loan.dueTime}`.trim(),
+              loan.renewUntil && `最晚可續借至 ${formatAccountDate(loan.renewUntil)}`,
+              loan.location,
+            ),
+          ],
+          end: dueChip(loan),
+          item: loan,
+        }),
+      ),
+      accountSection("預約與申請", account.requests, errors.requests, "目前沒有預約或申請。", (request) =>
+        accountRow({
+          ic: "clock",
+          title: request.title,
+          lines: [
+            joined(request.type, request.author),
+            joined(
+              request.status,
+              request.pickup && `取書館 ${request.pickup}`,
+              request.pickupBy && `保留至 ${formatAccountDate(request.pickupBy)}`,
+            ),
+          ],
+          end: request.ready ? h("span", { class: "chip done" }, "可取書") : null,
+          item: request,
+        }),
+      ),
+      accountSection("罰款", account.fines, errors.fines, "目前沒有罰款。", (fine) =>
+        accountRow({
+          ic: "alert",
+          title: fine.title || fine.description || "罰款",
+          lines: [joined(fine.title && fine.description, fine.status, formatAccountDate(fine.date))],
+          end: fine.amount ? h("span", { class: "chip urgent" }, fine.amount) : null,
+        }),
+      ),
+    ];
+  }
+
+  function renderAccountIntro({ expired }) {
+    return h(
+      "section",
+      { class: "panel account-intro" },
+      h("h2", null, expired ? "登入已過期" : "在這裡看借閱紀錄"),
+      h(
+        "p",
+        { class: "meta" },
+        expired
+          ? "Microsoft 365 要求重新登入，重新連接後就能繼續查看借閱、預約與罰款。"
+          : "連接後可直接在本站查看借閱、到期日、預約與罰款。續借與預約仍在學校的館藏系統辦理。",
+      ),
+      h(
+        "p",
+        { class: "meta" },
+        "Microsoft 365 登入狀態會保存在你的伺服器上，密碼不會保存。這個登入也可能用來開啟學校信箱與檔案，請只在自己信任的伺服器上連接。",
+      ),
+      h(
+        "div",
+        { class: "actions" },
+        h(
+          "button",
+          { class: "btn primary", type: "button", onclick: openAccountLogin },
+          expired ? "重新連接" : "連接圖書館帳號",
+        ),
+        expired ? renderDisconnectButton() : null,
+      ),
+    );
+  }
+
+  function renderDisconnectButton() {
+    if (!state.accountConfirmingDisconnect) {
+      return h(
+        "button",
+        {
+          class: "btn",
+          type: "button",
+          onclick: () => {
+            state.accountConfirmingDisconnect = true;
+            render();
+          },
+        },
+        "中斷連接",
+      );
+    }
+    return h(
+      "span",
+      { class: "account-confirm" },
+      h("span", { class: "meta" }, "刪除伺服器上保存的登入？"),
+      h("button", { class: "btn small", type: "button", onclick: () => void disconnectAccount() }, "刪除"),
+      h(
+        "button",
+        {
+          class: "btn small",
+          type: "button",
+          onclick: () => {
+            state.accountConfirmingDisconnect = false;
+            render();
+          },
+        },
+        "取消",
+      ),
+    );
+  }
+
+  function renderLoansView() {
+    const { account, accountLoading: loading, accountError: error } = state;
+    const ready = account?.connected && !account.expired && !account.signingIn;
+    return h(
+      "div",
+      null,
+      loading ? h("div", { class: "loading" }) : null,
+      h(
+        "div",
+        { class: "hero" },
+        h("h1", null, "借閱與預約"),
+        ready
+          ? h(
+              "button",
+              {
+                class: "btn small",
+                type: "button",
+                disabled: loading,
+                onclick: () => {
+                  void loadAccount({ refresh: true });
+                  render();
+                },
+              },
+              "重新整理",
+            )
+          : null,
+      ),
+      error
+        ? h(
+            "div",
+            { class: "notice danger account-error" },
+            icon("alert"),
+            h("span", null, error),
+            h(
+              "button",
+              {
+                class: "btn small",
+                type: "button",
+                onclick: () => {
+                  void loadAccount({ refresh: true });
+                  render();
+                },
+              },
+              "重試",
+            ),
+          )
+        : null,
+      !account && loading ? h("p", { class: "meta account-wait" }, "正在向學校取得借閱資料…") : null,
+      account?.signingIn
+        ? h(
+            "div",
+            { class: "notice" },
+            icon("alert"),
+            h("span", null, "另一個視窗正在連接圖書館帳號，完成後請重新整理。"),
+          )
+        : null,
+      account && (!account.connected || account.expired) ? renderAccountIntro(account) : null,
+      ready ? renderAccountData(account) : null,
+      h(
+        "section",
+        { class: "section" },
+        h("div", { class: "section-head" }, h("h2", null, "在學校系統辦理")),
+        renderServiceGrid([
+          ["account", "續借與預約", "Microsoft 365 登入", "book"],
+          ["patron-rights", "讀者權益聲明", "首次使用前確認", "check"],
+        ]),
+      ),
+      ready
+        ? h(
+            "div",
+            { class: "account-foot" },
+            h("span", { class: "meta" }, `更新於 ${new Date(account.fetchedAt).toLocaleString("zh-TW")}`),
+            renderDisconnectButton(),
+          )
+        : null,
+    );
   }
 
   function renderRoomsView() {
@@ -3667,6 +4176,14 @@
         for (const item of unchecked) favoriteAvailabilityAttemptedIds.add(item.id);
         void hydrateFavoriteAvailability(unchecked);
       }
+    }
+    if (
+      route.name === "loans" &&
+      !state.accountLoading &&
+      (!state.accountLoadedAt ||
+        (lastRouteName !== "loans" && Date.now() - state.accountLoadedAt > ACCOUNT_STALE_MS))
+    ) {
+      void loadAccount();
     }
     if (
       route.name === "resources" &&

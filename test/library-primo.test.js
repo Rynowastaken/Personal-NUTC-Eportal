@@ -558,8 +558,8 @@ test("overview and keepalive reuse the library's own session for EndNote downloa
 test("the library page has no old-system login, hold form or room calendar", async () => {
   const js = await readFile(new URL("../public/library.js", import.meta.url), "utf8");
   assert.doesNotMatch(js, /\/api\/library\/(?:opac|rooms)\//);
-  assert.doesNotMatch(js, /type: "password"/);
-  assert.match(js, /\["account", "我的借閱、續借與預約"/);
+  assert.doesNotMatch(js, /登入館藏系統/);
+  assert.match(js, /\["account", "續借與預約"/);
   assert.match(js, /\["rooms", "空間預約系統"/);
   assert.match(js, /data\.truncated/);
   // Books saved from the retired catalog lead to a fresh search, not a dead link.

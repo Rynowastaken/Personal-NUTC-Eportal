@@ -60,6 +60,7 @@ import {
   warmLibraryCatalog,
   warmLibraryWorkspace,
 } from "./src/library-portal.js";
+import { handleLibraryAccountRequest, shutdownLibraryAccount } from "./src/library-account.js";
 import {
   assetCacheControl,
   stampHtmlAssetRevision,
@@ -719,6 +720,7 @@ async function finalizeUpdateOperation(operation, result) {
 
   stopPortalKeepalive();
   await shutdownLoginBridge();
+  await shutdownLibraryAccount();
   await shutdownPortalSessions();
   clearActivityRelaySessions();
   clearAisCaches();
@@ -1106,6 +1108,7 @@ const server = http.createServer(async (req, res) => {
 
       stopPortalKeepalive();
       await shutdownLoginBridge();
+      await shutdownLibraryAccount();
       await shutdownPortalSessions();
       clearActivityRelaySessions();
       clearAisCaches();
@@ -1223,6 +1226,10 @@ const server = http.createServer(async (req, res) => {
       } catch (error) {
         sendPortalFailure(res, error, "Unable to load the AIS announcement.", "AIS_ANNOUNCEMENT_UNAVAILABLE");
       }
+      return;
+    }
+
+    if (await handleLibraryAccountRequest(req, res, url, { sendJson, sendError, readJsonBody })) {
       return;
     }
 
@@ -1846,6 +1853,7 @@ async function gracefulShutdown(signal) {
   try {
     await Promise.allSettled([
       shutdownLoginBridge(),
+      shutdownLibraryAccount(),
       shutdownPortalSessions(),
     ]);
   } finally {

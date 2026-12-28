@@ -11,6 +11,7 @@ pnpm-debug.log*
 
 # Server-side browser authentication state
 .eportal-profile/
+.library-profile/
 eportal-auth-state.json
 *.auth.json
 

@@ -7,8 +7,8 @@
 import { cleanAuthorText, cleanBookDescription, normalizeIsbn } from "./library-parsers.js";
 
 export const PRIMO_ORIGIN = "https://nutc.primo.exlibrisgroup.com";
-const PRIMO_INSTITUTION = "886NUTC_INST";
-const PRIMO_VIEW = `${PRIMO_INSTITUTION}:NDE_2026_V1`;
+export const PRIMO_INSTITUTION = "886NUTC_INST";
+export const PRIMO_VIEW = `${PRIMO_INSTITUTION}:NDE_2026_V1`;
 const API_BASE = `${PRIMO_ORIGIN}/primaws/rest`;
 const RECORD_CONTEXT = { search_scope: "MyInstitution", lang: "zh-tw", vid: PRIMO_VIEW };
 
