@@ -700,7 +700,8 @@ button.row:first-child { border-top: 0; }
 .account-row-text { min-width: 0; text-align: left; }
 .account-foot, .account-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .account-foot { justify-content: space-between; margin-top: 20px; }
-.account-login-bar { margin: 4px 0 14px; }
+/* Both classes, so the page-top offset of .loading below cannot win. */
+.loading.account-login-bar { margin: 4px 0 14px; }
 .account-login-form { display: grid; gap: 12px; }
 .account-login-form h3, .account-login-form p { margin: 0; }
 .account-login-form .actions { margin-top: 4px; }
