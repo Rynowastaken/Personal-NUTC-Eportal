@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isAisLoginExpiredMessage, watchAisLoginExpiry } from "../src/ais-auth.js";
+import { createAisLoginError, isAisLoginExpiredMessage, watchAisLoginExpiry, withAisRetry } from "../src/ais-auth.js";
 import { needsInteractiveLogin, isSessionExpiredError, shouldAutoOpenLogin } from "../public/session-auth.js";
 
 test("AIS login-expiry dialog is recognized while unrelated alerts are ignored", () => {
@@ -66,4 +66,101 @@ test("automatic login redirects once, with a cooldown to avoid loops", () => {
   assert.equal(shouldAutoOpenLogin(expired, now - 120_000, now), true);
   assert.equal(shouldAutoOpenLogin({ status: "valid" }, 0, now), false);
   assert.equal(shouldAutoOpenLogin({ status: "busy" }, 0, now), false);
+});
+
+function rejectedByAis() {
+  return Object.assign(createAisLoginError(), { aisRejected: true });
+}
+
+async function captureLogs(run) {
+  const lines = [];
+  const { log, warn } = console;
+  console.log = console.warn = (line) => lines.push(String(line));
+  try {
+    await run();
+  } finally {
+    Object.assign(console, { log, warn });
+  }
+  return lines;
+}
+
+test("AIS rejection records the alert and page without student numbers or queries", async () => {
+  let onDialog;
+  const watcher = watchAisLoginExpiry({
+    on: (_, handler) => { onDialog = handler; },
+    url: () => "https://ais.nutc.edu.tw/student/index.aspx?token=secret",
+  });
+  await onDialog({
+    message: () => "驗證失敗!\n1811234567 連線可能逾期",
+    dismiss: async () => {},
+  });
+  assert.deepEqual(watcher.rejection(), {
+    reason: "expiry alert",
+    page: "ais.nutc.edu.tw/student/index.aspx",
+    alert: "驗證失敗! # 連線可能逾期",
+  });
+  assert.throws(() => watcher.assertValid(), { aisRejected: true });
+});
+
+test("AIS login page and leaving AIS are rejections; browser error pages are not", () => {
+  const watch = () => watchAisLoginExpiry({ on() {} });
+  for (const url of [
+    "https://ais.nutc.edu.tw/student/Login.aspx",
+    "https://eportal.nutc.edu.tw/login.php",
+  ]) {
+    assert.throws(() => watch().assertPage(url), {
+      code: "EPORTAL_LOGIN_REQUIRED",
+      aisRejected: true,
+    });
+  }
+  for (const url of [
+    "https://ais.nutc.edu.tw/student/courses/my_week_time.aspx",
+    "chrome-error://chromewebdata/",
+    "about:blank",
+    "",
+  ]) {
+    assert.doesNotThrow(() => watch().assertPage(url));
+  }
+});
+
+test("AIS reads retry once after a rejection and return the second result", async () => {
+  let runs = 0;
+  const lines = await captureLogs(async () => {
+    const value = await withAisRetry("overview", async () => {
+      runs += 1;
+      if (runs === 1) throw rejectedByAis();
+      return "data";
+    });
+    assert.equal(value, "data");
+  });
+  assert.equal(runs, 2);
+  assert.match(lines.at(-1), /overview: recovered/);
+});
+
+test("AIS reads stop after one retry and surface the login error", async () => {
+  let runs = 0;
+  const lines = await captureLogs(() =>
+    assert.rejects(
+      withAisRetry("overview", async () => {
+        runs += 1;
+        throw rejectedByAis();
+      }),
+      { code: "EPORTAL_LOGIN_REQUIRED", statusCode: 401 },
+    ));
+  assert.equal(runs, 2);
+  assert.match(lines.at(-1), /retry failed \(EPORTAL_LOGIN_REQUIRED\)/);
+});
+
+test("ePortal logouts and other failures are never retried", async () => {
+  for (const code of ["EPORTAL_LOGIN_REQUIRED", "EPORTAL_PROFILE_BUSY"]) {
+    let runs = 0;
+    await assert.rejects(
+      withAisRetry("overview", async () => {
+        runs += 1;
+        throw Object.assign(new Error("no"), { code });
+      }),
+      { code },
+    );
+    assert.equal(runs, 1);
+  }
 });

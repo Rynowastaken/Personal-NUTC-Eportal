@@ -73,6 +73,53 @@ export function extractPersistableSessionCookies(cookies) {
 
 const lastSavedSignatures = new Map();
 
+const AIS_DOMAIN_PATTERN = /(^|\.)ais\.nutc\.edu\.tw$/i;
+
+// When each saved cookie value was first seen, so an AIS rejection can be
+// logged with the age of the cookie it refused. Keyed by file, then cookie.
+const firstSeenByFile = new Map();
+
+function trackFirstSeen(filePath, cookies, savedTimes = null) {
+  const previous = firstSeenByFile.get(filePath);
+  const next = new Map();
+  for (const cookie of cookies) {
+    const key = sessionCookieKey(cookie);
+    const known = previous?.get(key);
+    const savedAt = Date.parse(savedTimes?.[key] || "");
+    next.set(key, {
+      value: cookie.value,
+      at:
+        known?.value === cookie.value
+          ? known.at
+          : Number.isFinite(savedAt)
+            ? savedAt
+            : Date.now(),
+    });
+  }
+  firstSeenByFile.set(filePath, next);
+  return Object.fromEntries(
+    [...next].map(([key, entry]) => [key, new Date(entry.at).toISOString()]),
+  );
+}
+
+/** Name and age of each saved AIS cookie in a context. Never its value. */
+export async function describeAisCookies(
+  context,
+  { filePath = EPORTAL_SESSION_COOKIES_FILE } = {},
+) {
+  if (typeof context?.cookies !== "function") return "unknown";
+  const seen = firstSeenByFile.get(filePath);
+  const labels = (await context.cookies())
+    .filter((cookie) => AIS_DOMAIN_PATTERN.test(cookie?.domain || ""))
+    .map((cookie) => {
+      const known = seen?.get(sessionCookieKey(cookie));
+      if (known?.value !== cookie.value) return `${cookie.name} (age unknown)`;
+      const minutes = Math.max(0, Math.round((Date.now() - known.at) / 60_000));
+      return `${cookie.name} (${minutes} min old)`;
+    });
+  return labels.join(", ") || "none";
+}
+
 function sessionCookiesSignature(cookies) {
   return JSON.stringify(cookies);
 }
@@ -93,10 +140,16 @@ export async function savePortalSessionCookies(
   const signature = sessionCookiesSignature(cookies);
   if (lastSavedSignatures.get(filePath) === signature) return cookies.length;
 
+  await writeSessionCookies(filePath, cookies);
+  return cookies.length;
+}
+
+async function writeSessionCookies(filePath, cookies) {
   await fs.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   const payload = JSON.stringify({
     savedAt: new Date().toISOString(),
+    firstSeen: trackFirstSeen(filePath, cookies),
     cookies,
   });
 
@@ -108,8 +161,33 @@ export async function savePortalSessionCookies(
     throw error;
   }
 
-  lastSavedSignatures.set(filePath, signature);
-  return cookies.length;
+  lastSavedSignatures.set(filePath, sessionCookiesSignature(cookies));
+}
+
+/**
+ * Forget AIS cookies that AIS has refused, in the browser and on disk, so the
+ * next AIS visit starts a new login. ePortal and OAKlouds cookies are kept.
+ */
+export async function discardAisSessionCookies(
+  context,
+  { filePath = EPORTAL_SESSION_COOKIES_FILE } = {},
+) {
+  // The page may already have closed itself; the saved copy still matters.
+  await context?.clearCookies?.({ domain: AIS_DOMAIN_PATTERN }).catch(() => {});
+
+  let parsed;
+  try {
+    parsed = JSON.parse(await fs.readFile(filePath, "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT" || error instanceof SyntaxError) return 0;
+    throw error;
+  }
+
+  const saved = extractPersistableSessionCookies(parsed?.cookies);
+  const kept = saved.filter((cookie) => !AIS_DOMAIN_PATTERN.test(cookie.domain));
+  if (kept.length === saved.length) return 0;
+  await writeSessionCookies(filePath, kept);
+  return saved.length - kept.length;
 }
 
 /**
@@ -140,6 +218,7 @@ export async function restorePortalSessionCookies(
   const savedCookies = extractPersistableSessionCookies(parsed?.cookies);
   if (!savedCookies.length) return 0;
   lastSavedSignatures.set(filePath, sessionCookiesSignature(savedCookies));
+  trackFirstSeen(filePath, savedCookies, parsed?.firstSeen);
 
   const existingKeys = new Set();
   if (typeof context.cookies === "function") {
@@ -169,5 +248,6 @@ export async function clearSavedPortalSessionCookies({
   filePath = EPORTAL_SESSION_COOKIES_FILE,
 } = {}) {
   lastSavedSignatures.delete(filePath);
+  firstSeenByFile.delete(filePath);
   await fs.rm(filePath, { force: true });
 }

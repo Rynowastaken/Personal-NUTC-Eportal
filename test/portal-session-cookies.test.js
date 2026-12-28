@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   clearSavedPortalSessionCookies,
+  describeAisCookies,
+  discardAisSessionCookies,
   extractPersistableSessionCookies,
   restorePortalSessionCookies,
   savePortalSessionCookies,
@@ -256,5 +258,58 @@ test("startPortalKeepalive runs onTick callback cleanly even if onTick rejects",
     assert.equal(getPortalKeepaliveState().lastStatus, "valid");
   } finally {
     stopPortalKeepalive();
+  }
+});
+
+test("discarding refused AIS cookies keeps the ePortal login and logs only names and ages", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nutc-ais-discard-"));
+  const filePath = path.join(dir, "eportal-session-cookies.json");
+  const cookie = (name, value, domain) => ({
+    name, value, domain, path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax",
+  });
+  const eportal = cookie("OAKS_SESS1", "keep-me", "eportal.nutc.edu.tw");
+  const ais = cookie("ASP.NET_SessionId", "ais-secret", "ais.nutc.edu.tw");
+  const waf = cookie("TS01", "waf-secret", ".ais.nutc.edu.tw");
+  const context = { async cookies() { return [eportal, ais, waf]; } };
+
+  try {
+    await savePortalSessionCookies(context, { filePath });
+
+    // Ages must survive a server restart, so they are read back from the file.
+    const saved = JSON.parse(await fs.readFile(filePath, "utf8"));
+    const aisKey = Object.keys(saved.firstSeen).find((key) => key.endsWith("ASP.NET_SessionId"));
+    saved.firstSeen[aisKey] = new Date(Date.now() - 90 * 60_000).toISOString();
+    await clearSavedPortalSessionCookies({ filePath });
+    await fs.writeFile(filePath, JSON.stringify(saved));
+    await restorePortalSessionCookies(
+      { async cookies() { return []; }, async addCookies() {} },
+      { filePath },
+    );
+    const label = await describeAisCookies(context, { filePath });
+    assert.match(label, /ASP\.NET_SessionId \(90 min old\)/);
+    assert.doesNotMatch(label, /secret|OAKS/);
+
+    const cleared = [];
+    const removed = await discardAisSessionCookies(
+      { async clearCookies(filter) { cleared.push(filter); } },
+      { filePath },
+    );
+    assert.equal(removed, 2);
+    assert.equal(cleared.length, 1);
+    assert.ok(cleared[0].domain.test(".ais.nutc.edu.tw"));
+    assert.ok(!cleared[0].domain.test("eportal.nutc.edu.tw"));
+
+    const after = JSON.parse(await fs.readFile(filePath, "utf8"));
+    assert.deepEqual(after.cookies.map((item) => item.name), ["OAKS_SESS1"]);
+    assert.equal((await fs.stat(filePath)).mode & 0o777, 0o600);
+
+    // A dead browser must not stop the saved copy from being cleaned.
+    await savePortalSessionCookies(context, { filePath });
+    assert.equal(await discardAisSessionCookies(
+      { async clearCookies() { throw new Error("closed"); } },
+      { filePath },
+    ), 2);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });

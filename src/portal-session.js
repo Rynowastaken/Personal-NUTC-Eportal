@@ -15,6 +15,8 @@ import {
 } from "./eportal.js";
 import {
   clearSavedPortalSessionCookies,
+  describeAisCookies,
+  discardAisSessionCookies,
   restorePortalSessionCookies,
   savePortalSessionCookies,
 } from "./portal-session-cookies.js";
@@ -3191,6 +3193,19 @@ async function waitForAisNavigationOrEarlyExit(page, aisAuth) {
   }
 }
 
+// AIS refused the login: record why, then forget the cookies it refused.
+async function handleAisRejection(context, { step, rejection, cookies }) {
+  console.warn(
+    `[ais] login refused during ${step}: ${rejection.reason} at ${rejection.page}` +
+      `; alert: ${rejection.alert || "none"}; saved AIS cookies: ${cookies}`,
+  );
+  await discardAisSessionCookies(context).catch((error) => {
+    console.warn(
+      `[ais] could not clear saved AIS cookies: ${error?.code || error?.name || "error"}`,
+    );
+  });
+}
+
 export async function openAisWithServerSession({
   headless = true,
   timeoutMs = 30_000,
@@ -3198,9 +3213,11 @@ export async function openAisWithServerSession({
   const release = await acquireProfileAccess({ timeoutMs, owner: "ais" });
   let context;
   let aisAuth;
+  let savedAisCookies = "unknown";
 
   try {
     context = await openServerPortalSession({ headless });
+    savedAisCookies = await describeAisCookies(context).catch(() => "unknown");
     const page = context.pages()[0] || (await context.newPage());
     aisAuth = watchAisLoginExpiry(page);
 
@@ -3327,7 +3344,13 @@ export async function openAisWithServerSession({
         if (property === "close") {
           return async (...args) => {
             try {
-              if (!aisAuth?.expired()) {
+              if (aisAuth.expired()) {
+                await handleAisRejection(target, {
+                  step: "page load",
+                  rejection: aisAuth.rejection(),
+                  cookies: savedAisCookies,
+                });
+              } else {
                 await savePortalSessionCookies(target).catch(() => {});
               }
               return await closeContextSafely(target);
@@ -3344,6 +3367,13 @@ export async function openAisWithServerSession({
 
     return { context: managedContext, page, aisAuth };
   } catch (error) {
+    if (aisAuth?.expired()) {
+      await handleAisRejection(context, {
+        step: "ePortal sign-in",
+        rejection: aisAuth.rejection(),
+        cookies: savedAisCookies,
+      });
+    }
     if (context) await closeContextSafely(context);
     await release();
     // AIS may have shown the expiry alert while navigation was waiting.

@@ -1,3 +1,4 @@
+import { withAisRetry } from "./ais-auth.js";
 import { openAisWithServerSession } from "./portal-session.js";
 import { AIS_SCHEDULE_URL, readSchedule } from "./class-schedule.js";
 import { AIS_ABSENCE_URL, readAbsences } from "./absence-list.js";
@@ -45,30 +46,21 @@ function aisError(message, code, statusCode = 502) {
   return error;
 }
 
-function authRequired(message) {
-  return aisError(
-    message || "Server ePortal session expired. Sign in again to load AIS.",
-    "EPORTAL_LOGIN_REQUIRED",
-    401,
-  );
-}
-
 function assertAisPage(page, session) {
-  const current = new URL(page.url());
-  if (
-    current.hostname !== "ais.nutc.edu.tw" ||
-    /\/login\.aspx$/i.test(current.pathname)
-  ) {
-    throw authRequired("Server ePortal session expired. Sign in again to load AIS.");
-  }
-  session.aisAuth.assertValid();
+  session.aisAuth.assertPage(page.url());
 }
 
 async function gotoAis(page, session, url, { waitFor, settleMs = 250 } = {}) {
-  await page.goto(url, {
-    waitUntil: "domcontentloaded",
-    timeout: 20_000,
-  });
+  try {
+    await page.goto(url, {
+      waitUntil: "domcontentloaded",
+      timeout: 20_000,
+    });
+  } catch (error) {
+    // The AIS login page closes its own tab, which also fails navigation.
+    assertAisPage(page, session);
+    throw error;
+  }
   assertAisPage(page, session);
 
   if (waitFor) {
@@ -76,7 +68,7 @@ async function gotoAis(page, session, url, { waitFor, settleMs = 250 } = {}) {
       .waitForFunction(waitFor, null, { timeout: 12_000 })
       .catch(() => {});
   }
-  if (settleMs) await page.waitForTimeout?.(settleMs);
+  if (settleMs) await page.waitForTimeout?.(settleMs)?.catch(() => {});
   assertAisPage(page, session);
 }
 
@@ -566,7 +558,7 @@ export async function getAisOverview({ force = false } = {}) {
 
   overviewInFlight = (async () => {
     try {
-      const value = await fetchFreshOverview();
+      const value = await withAisRetry("overview", fetchFreshOverview);
       cachedOverview = { cachedAtMs: Date.now(), value };
       return { ...value, cached: false, stale: false };
     } catch (error) {
@@ -753,7 +745,7 @@ export async function getAisCourseDetail({ ccid, sem, force = false } = {}) {
   }
   if (courseInFlight.has(key)) return courseInFlight.get(key);
 
-  const pending = (async () => {
+  const pending = withAisRetry("course detail", async () => {
     const session = await openAisWithServerSession({
       headless: true,
       timeoutMs: 10_000,
@@ -804,7 +796,7 @@ export async function getAisCourseDetail({ ccid, sem, force = false } = {}) {
     } finally {
       await session.context.close().catch(() => {});
     }
-  })();
+  });
 
   courseInFlight.set(key, pending);
   try {
@@ -829,7 +821,7 @@ export async function getAisAnnouncements({ page = 1, force = false } = {}) {
     return announcementInFlight.get(pageNumber);
   }
 
-  const pending = (async () => {
+  const pending = withAisRetry("announcements", async () => {
     const session = await openAisWithServerSession({
       headless: true,
       timeoutMs: 10_000,
@@ -854,7 +846,7 @@ export async function getAisAnnouncements({ page = 1, force = false } = {}) {
     } finally {
       await session.context.close().catch(() => {});
     }
-  })();
+  });
 
   announcementInFlight.set(pageNumber, pending);
   try {
@@ -876,7 +868,7 @@ export async function getAisAnnouncement(id, { force = false } = {}) {
   }
   if (detailInFlight.has(bulletinId)) return detailInFlight.get(bulletinId);
 
-  const pending = (async () => {
+  const pending = withAisRetry("announcement", async () => {
     const session = await openAisWithServerSession({
       headless: true,
       timeoutMs: 10_000,
@@ -937,7 +929,7 @@ export async function getAisAnnouncement(id, { force = false } = {}) {
     } finally {
       await session.context.close().catch(() => {});
     }
-  })();
+  });
 
   detailInFlight.set(bulletinId, pending);
   try {

@@ -1,3 +1,4 @@
+import { withAisRetry } from "./ais-auth.js";
 import { openAisWithServerSession } from "./portal-session.js";
 
 export const AIS_ABSENCE_URL =
@@ -219,27 +220,15 @@ async function fetchFreshAbsences() {
       timeout: 20_000,
     });
 
-    const current = new URL(page.url());
-
-    if (
-      current.hostname !== "ais.nutc.edu.tw" ||
-      /\/login\.aspx$/i.test(current.pathname)
-    ) {
-      throw absenceError(
-        "Server ePortal session expired. Sign in again to load absence records.",
-        "EPORTAL_LOGIN_REQUIRED",
-        401,
-      );
-    }
-
-    session.aisAuth.assertValid();
+    session.aisAuth.assertPage();
     // AIS can report expired authentication using a blocking JS alert while
     // staying on the expected URL. Check again after page data has loaded.
     const absences = await readAbsences(page);
     session.aisAuth.assertValid();
     return absences;
   } catch (error) {
-    session.aisAuth.assertValid();
+    // AIS may have moved to its login page while the data was loading.
+    session.aisAuth.assertPage();
     if (error?.code === "EPORTAL_LOGIN_REQUIRED") throw error;
 
     if (error?.name === "TimeoutError") {
@@ -279,7 +268,7 @@ export async function getAbsenceList({ force = false } = {}) {
 
   fetchInFlight = (async () => {
     try {
-      const value = await fetchFreshAbsences();
+      const value = await withAisRetry("absence-list", fetchFreshAbsences);
       cachedAbsences = {
         cachedAtMs: Date.now(),
         value,

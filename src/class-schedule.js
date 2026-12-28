@@ -1,3 +1,4 @@
+import { withAisRetry } from "./ais-auth.js";
 import { openAisWithServerSession } from "./portal-session.js";
 
 export const AIS_SCHEDULE_URL =
@@ -185,27 +186,15 @@ async function fetchFreshSchedule() {
       timeout: 20_000,
     });
 
-    const current = new URL(page.url());
-
-    if (
-      current.hostname !== "ais.nutc.edu.tw" ||
-      /\/login\.aspx$/i.test(current.pathname)
-    ) {
-      throw scheduleError(
-        "Server ePortal session expired. Sign in again to load the class schedule.",
-        "EPORTAL_LOGIN_REQUIRED",
-        401,
-      );
-    }
-
-    session.aisAuth.assertValid();
+    session.aisAuth.assertPage();
     // AIS can report expired authentication using a blocking JS alert while
     // staying on the expected URL. Check again after page data has loaded.
     const schedule = await readSchedule(page);
     session.aisAuth.assertValid();
     return schedule;
   } catch (error) {
-    session.aisAuth.assertValid();
+    // AIS may have moved to its login page while the data was loading.
+    session.aisAuth.assertPage();
     if (error?.code === "EPORTAL_LOGIN_REQUIRED") throw error;
 
     if (error?.name === "TimeoutError") {
@@ -245,7 +234,7 @@ export async function getClassSchedule({ force = false } = {}) {
 
   fetchInFlight = (async () => {
     try {
-      const value = await fetchFreshSchedule();
+      const value = await withAisRetry("class-schedule", fetchFreshSchedule);
       cachedSchedule = {
         cachedAtMs: Date.now(),
         value,

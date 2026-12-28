@@ -171,6 +171,7 @@ npm start
 - **自訂網頁捷徑**：點選首頁「自訂捷徑 → 新增 / 管理捷徑」可設定名稱、HTTP(S) 網址（不允許內含帳密）及是否釘選至首頁，最多 30 組，存於 `data/dashboard-preferences.json` 全裝置共用。
 
 ### AIS 登入逾期時怎麼辦
+- **自動重試**：Server 讀取 AIS 時若被判定逾期，會只清除 server 保存的 AIS Cookie，並透過 ePortal 重新登入一次；仍失敗才會要求重新登入。原因會記錄在 server log 的 `[ais]` 開頭訊息（不含 Cookie 內容）。
 - **重新連接 AIS**：在 Server ePortal 仍有效的情況下，為目前瀏覽器重新走一次 AIS SSO。
 - **重新登入 ePortal**：清除 server 保留的 ePortal 驗證 Cookie 並開啟官方登入表單，重新建立長期連線。
 - **仍顯示「驗證失敗／連線可能逾期」**：因 `ais.nutc.edu.tw` 的 Cookie 存在你的瀏覽器端，請清除瀏覽器中**僅 `ais.nutc.edu.tw` 的 Cookie／網站資料**後，再從 Dashboard 點擊 **學生管理** 完成 SSO。
