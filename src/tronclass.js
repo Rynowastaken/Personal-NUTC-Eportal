@@ -11,8 +11,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { getLoginBridgeSummary } from "./login-bridge.js";
 import { createModuleHandoff } from "./portal-session.js";
+import { buildProfileBusyPayload } from "./profile-busy.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SESSION_FILE = path.join(ROOT, "data", "tronclass-session.json");
@@ -396,23 +396,7 @@ export async function handleTronclassRequest(req, res, url, { sendJson, sendErro
     const login = error?.code === "EPORTAL_LOGIN_REQUIRED";
     const busy = error?.code === "EPORTAL_PROFILE_BUSY";
     if (busy) {
-      const loginBridge = getLoginBridgeSummary();
-      const busyReason =
-        loginBridge.active ||
-        error?.owner === "login-bridge" ||
-        error?.busyReason === "login-bridge"
-          ? "login-bridge"
-          : "operation";
-      sendJson(res, 409, {
-        error:
-          busyReason === "login-bridge"
-            ? "伺服器 ePortal 正在進行登入作業，請完成或關閉登入頁後再試。"
-            : "伺服器 ePortal 目前正在執行其他作業，請稍候再試。",
-        code: "EPORTAL_PROFILE_BUSY",
-        retryAfterMs: 3000,
-        busyReason,
-        loginBridge,
-      });
+      sendJson(res, 409, buildProfileBusyPayload(error));
       return true;
     }
     sendError(

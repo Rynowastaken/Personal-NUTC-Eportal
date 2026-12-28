@@ -3,8 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { getLoginBridgeSummary } from "./login-bridge.js";
 import { createModuleHandoff } from "./portal-session.js";
+import { buildProfileBusyPayload } from "./profile-busy.js";
 import {
   addTapestryPathParams,
   buildOpacAvailabilityUrl,
@@ -2680,7 +2680,8 @@ async function pruneCoverDiskCache() {
         }
       }),
     );
-    const valid = entries.filter(Boolean).toSorted((a, b) => a.mtimeMs - b.mtimeMs);
+    // filter() already returns a new array; toSorted() would need Node 20.
+    const valid = entries.filter(Boolean).sort((a, b) => a.mtimeMs - b.mtimeMs);
     const excess = valid.length - MAX_COVER_DISK_FILES;
     for (let i = 0; i < excess; i += 1) {
       await fs.rm(valid[i].full, { force: true }).catch(() => {});
@@ -4318,23 +4319,7 @@ function sendLibraryFailure(
   sendJson = null,
 ) {
   if (error?.code === "EPORTAL_PROFILE_BUSY" && typeof sendJson === "function") {
-    const loginBridge = getLoginBridgeSummary();
-    const busyReason =
-      loginBridge.active ||
-      error?.owner === "login-bridge" ||
-      error?.busyReason === "login-bridge"
-        ? "login-bridge"
-        : "operation";
-    sendJson(res, 409, {
-      error:
-        busyReason === "login-bridge"
-          ? "伺服器 ePortal 正在進行登入作業，請完成或關閉登入頁後再試。"
-          : "伺服器 ePortal 目前正在執行其他作業，請稍候再試。",
-      code: "EPORTAL_PROFILE_BUSY",
-      retryAfterMs: 3000,
-      busyReason,
-      loginBridge,
-    });
+    sendJson(res, 409, buildProfileBusyPayload(error));
     return;
   }
   sendError(

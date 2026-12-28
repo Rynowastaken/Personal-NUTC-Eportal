@@ -3351,22 +3351,3 @@ export async function openAisWithServerSession({
     throw error;
   }
 }
-
-export async function requireServerPortalSession() {
-  const status = await checkServerPortalStatus();
-
-  if (!status.valid) {
-    const error = new Error(
-      status.status === "not-configured"
-        ? "尚未完成 Server ePortal 登入設定，請先登入。"
-        : status.status === "needs-login"
-          ? "Server ePortal 登入工作階段已過期，請重新登入。"
-          : "無法驗證 Server ePortal 登入狀態，請稍後重試。",
-    );
-
-    error.portalStatus = status;
-    throw error;
-  }
-
-  return status;
-}

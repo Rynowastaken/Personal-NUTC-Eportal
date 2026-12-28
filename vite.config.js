@@ -12,11 +12,14 @@ export default defineConfig({
   build: {
     outDir: process.env.NUTC_BUILD_OUT_DIR || "public/generated",
     emptyOutDir: true,
+    // public/ is served directly; copying it here would only leave a stale mirror.
+    copyPublicDir: false,
     cssCodeSplit: false,
     lib: {
       entry: path.resolve("frontend/src/main.jsx"),
       name: "NutcPortalUI",
-      formats: ["es"],
+      // Vite does not strip whitespace from ES library output, but does for IIFE.
+      formats: ["iife"],
       fileName: () => "ui.js",
       cssFileName: "site",
     },

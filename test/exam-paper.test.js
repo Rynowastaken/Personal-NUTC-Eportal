@@ -13,12 +13,56 @@ test("exam-paper route, CSP, and auto-update registration are configured in serv
   assert.match(server, /serveStatic\(req, res, "\/exam-paper\.html", \{ csp: EXAM_PAPER_CSP \}\)/);
 });
 
-test("exam-paper page loads vendored PDF libs and ES modules with no inline scripts", async () => {
+test("exam-paper page loads only its ES module, with no inline scripts", async () => {
   const html = await read("public/exam-paper.html");
-  assert.match(html, /src="\/vendor\/exam-paper\/html2canvas\.min\.js"/);
-  assert.match(html, /src="\/vendor\/exam-paper\/jspdf\.umd\.min\.js"/);
+  assert.doesNotMatch(html, /html2canvas|jspdf/);
   assert.match(html, /type="module" src="\/exam-paper\/main\.js\?v=\d+"/);
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
+});
+
+test("the first PDF export loads the vendored libraries, and a failed load can be retried", async (t) => {
+  const { exportExamToPdf } = await import("../public/exam-paper/pdf.js");
+  const requested = [];
+  let outcome = "error";
+  globalThis.window = {};
+  globalThis.document = {
+    createElement: () => {
+      const listeners = {};
+      return {
+        listeners,
+        addEventListener: (type, fn) => { listeners[type] = fn; },
+        remove() {},
+      };
+    },
+    head: {
+      append(script) {
+        requested.push(script.src);
+        if (outcome === "load") {
+          window.html2canvas = () => {};
+          window.jspdf = { jsPDF: class {} };
+        }
+        queueMicrotask(() => script.listeners[outcome]());
+      },
+    },
+  };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+
+  const libraries = [
+    "/vendor/exam-paper/html2canvas.min.js",
+    "/vendor/exam-paper/jspdf.umd.min.js",
+  ];
+  assert.deepEqual(requested, [], "importing the module must not fetch anything");
+  await assert.rejects(exportExamToPdf({ pages: [] }), /PDF libraries failed to load/);
+  assert.deepEqual(requested, libraries);
+
+  outcome = "load";
+  await assert.rejects(exportExamToPdf({ pages: [] }), /No pages available/);
+  assert.deepEqual(requested, [...libraries, ...libraries]);
+  await assert.rejects(exportExamToPdf({ pages: [] }), /No pages available/);
+  assert.equal(requested.length, 4, "loaded libraries are reused");
 });
 
 test("TronClass export dialogs offer one-click Exam Paper Studio handoff", async () => {

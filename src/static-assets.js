@@ -9,6 +9,18 @@ export function staticCacheControl(relative, extension) {
   return "public, max-age=31536000, immutable";
 }
 
+// A stamped URL (?build=<running instance>) changes on every restart, so the
+// browser may keep that script or style until then. Unstamped files, HTML, and
+// URLs left over from an earlier instance keep the policy above.
+export function assetCacheControl(asset, build, revision) {
+  const replaceable =
+    asset.cacheControl === "no-store" &&
+    /^text\/(?:css|javascript)\b/.test(asset.contentType);
+  return replaceable && revision && build === revision
+    ? "private, max-age=31536000, immutable"
+    : asset.cacheControl;
+}
+
 // Every server restart receives a fresh asset revision. Stamp local scripts and
 // styles so a stale mobile browser can't mix versions from different deploys.
 // Escape revision values and avoid modifying external URLs or other attributes.

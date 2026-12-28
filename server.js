@@ -60,7 +60,11 @@ import {
   warmLibraryCatalog,
   warmLibraryWorkspace,
 } from "./src/library-portal.js";
-import { stampHtmlAssetRevision, staticCacheControl } from "./src/static-assets.js";
+import {
+  assetCacheControl,
+  stampHtmlAssetRevision,
+  staticCacheControl,
+} from "./src/static-assets.js";
 import {
   checkServerPortalStatus,
   createModuleHandoff,
@@ -72,6 +76,7 @@ import {
   startPortalKeepalive,
   stopPortalKeepalive,
 } from "./src/portal-session.js";
+import { buildProfileBusyPayload } from "./src/profile-busy.js";
 import { applyTronclassLanding } from "./src/tronclass-handoff.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -139,29 +144,32 @@ function sendError(res, status, message, code) {
   });
 }
 
-function buildProfileBusyPayload(error, customMessage) {
-  const bridgeSummary = getLoginBridgeSummary();
-  const isLoginBridge =
-    bridgeSummary.active ||
-    error?.owner === "login-bridge" ||
-    error?.busyReason === "login-bridge";
-  const busyReason = isLoginBridge ? "login-bridge" : "operation";
-  const message =
-    customMessage ||
-    (isLoginBridge
-      ? "伺服器 ePortal 正在進行登入作業，請完成或關閉登入頁後再試。"
-      : "伺服器 ePortal 目前正在執行其他作業，請稍候再試。");
-  return {
-    error: message,
-    code: "EPORTAL_PROFILE_BUSY",
-    retryAfterMs: 3000,
-    busyReason,
-    loginBridge: bridgeSummary,
-  };
-}
-
 function sendProfileBusyError(res, error, customMessage) {
   sendJson(res, 409, buildProfileBusyPayload(error, customMessage));
+}
+
+// Failures of the routes that read AIS through the shared ePortal session.
+function sendPortalFailure(res, error, fallbackMessage, fallbackCode) {
+  if (error?.code === "EPORTAL_PROFILE_BUSY") {
+    sendProfileBusyError(res, error);
+    return;
+  }
+  sendError(
+    res,
+    error?.statusCode || (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502),
+    error?.message || fallbackMessage,
+    error?.code || fallbackCode,
+  );
+}
+
+function wantsRefresh(url) {
+  return /^(1|true|yes)$/i.test(url.searchParams.get("refresh") || "");
+}
+
+function clearAisCaches() {
+  clearClassScheduleCache();
+  clearAbsenceListCache();
+  clearAisPortalCache();
 }
 
 function sendPng(res, body) {
@@ -392,14 +400,14 @@ async function serveStatic(req, res, pathname, { csp = DEFAULT_CSP, requestUrl: 
 
   try {
     const asset = await loadStaticAsset(resolved, relative);
+    const requestUrl =
+      providedRequestUrl ||
+      new URL(req.url || "/", `http://${req.headers?.host || "localhost"}`);
     if (
       autoUpdateEnabled &&
       req.method === "GET" &&
       AUTO_UPDATE_DOCUMENT_PAGES.has(relative)
     ) {
-      const requestUrl =
-        providedRequestUrl ||
-        new URL(req.url || "/", `http://${req.headers?.host || "localhost"}`);
       if (shouldTriggerAutoUpdateForPage(req, requestUrl, relative)) {
         void triggerAutoUpdateCheck({ force: true });
       }
@@ -410,7 +418,11 @@ async function serveStatic(req, res, pathname, { csp = DEFAULT_CSP, requestUrl: 
     const headers = {
       "Content-Type": asset.contentType,
       "Content-Length": payload.length,
-      "Cache-Control": asset.cacheControl,
+      "Cache-Control": assetCacheControl(
+        asset,
+        requestUrl.searchParams.get("build"),
+        serverInstanceId,
+      ),
       ETag: etag,
       ...(asset.gzip ? { Vary: "Accept-Encoding" } : {}),
       ...(useGzip ? { "Content-Encoding": "gzip" } : {}),
@@ -709,9 +721,7 @@ async function finalizeUpdateOperation(operation, result) {
   await shutdownLoginBridge();
   await shutdownPortalSessions();
   clearActivityRelaySessions();
-  clearClassScheduleCache();
-  clearAbsenceListCache();
-  clearAisPortalCache();
+  clearAisCaches();
 
   restartScheduled = true;
   // Give the browser time to receive one last progress response.
@@ -1098,9 +1108,7 @@ const server = http.createServer(async (req, res) => {
       await shutdownLoginBridge();
       await shutdownPortalSessions();
       clearActivityRelaySessions();
-      clearClassScheduleCache();
-      clearAbsenceListCache();
-      clearAisPortalCache();
+      clearAisCaches();
 
       restartScheduled = true;
       sendJson(res, 202, {
@@ -1127,9 +1135,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && url.pathname === "/api/class-schedule") {
       try {
-        const force = /^(1|true|yes)$/i.test(
-          String(url.searchParams.get("refresh") || ""),
-        );
+        const force = wantsRefresh(url);
         const schedule = await getClassSchedule({ force });
         const weekStart = scheduleDisplayWeekDateKeys(
           new Date(),
@@ -1141,69 +1147,27 @@ const server = http.createServer(async (req, res) => {
         );
         sendJson(res, 200, { ...schedule, calendar });
       } catch (error) {
-        if (error?.code === "EPORTAL_PROFILE_BUSY") {
-          sendProfileBusyError(res, error);
-          return;
-        }
-        const status =
-          error?.statusCode ||
-          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
-
-        sendError(
-          res,
-          status,
-          error?.message || "Unable to load class schedule.",
-          error?.code || "CLASS_SCHEDULE_UNAVAILABLE",
-        );
+        sendPortalFailure(res, error, "Unable to load class schedule.", "CLASS_SCHEDULE_UNAVAILABLE");
       }
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/absence-list") {
       try {
-        const force = /^(1|true|yes)$/i.test(
-          String(url.searchParams.get("refresh") || ""),
-        );
+        const force = wantsRefresh(url);
         sendJson(res, 200, await getAbsenceList({ force }));
       } catch (error) {
-        if (error?.code === "EPORTAL_PROFILE_BUSY") {
-          sendProfileBusyError(res, error);
-          return;
-        }
-        const status =
-          error?.statusCode ||
-          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
-
-        sendError(
-          res,
-          status,
-          error?.message || "Unable to load absence records.",
-          error?.code || "ABSENCE_LIST_UNAVAILABLE",
-        );
+        sendPortalFailure(res, error, "Unable to load absence records.", "ABSENCE_LIST_UNAVAILABLE");
       }
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/ais/overview") {
       try {
-        const force = /^(1|true|yes)$/i.test(
-          String(url.searchParams.get("refresh") || ""),
-        );
+        const force = wantsRefresh(url);
         sendJson(res, 200, await getAisOverview({ force }));
       } catch (error) {
-        if (error?.code === "EPORTAL_PROFILE_BUSY") {
-          sendProfileBusyError(res, error);
-          return;
-        }
-        const status =
-          error?.statusCode ||
-          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
-        sendError(
-          res,
-          status,
-          error?.message || "Unable to load AIS.",
-          error?.code || "AIS_UNAVAILABLE",
-        );
+        sendPortalFailure(res, error, "Unable to load AIS.", "AIS_UNAVAILABLE");
       }
       return;
     }
@@ -1215,9 +1179,7 @@ const server = http.createServer(async (req, res) => {
     if (aisCourseMatch) {
       try {
         const sem = String(url.searchParams.get("sem") || "");
-        const force = /^(1|true|yes)$/i.test(
-          String(url.searchParams.get("refresh") || ""),
-        );
+        const force = wantsRefresh(url);
         sendJson(
           res,
           200,
@@ -1228,19 +1190,7 @@ const server = http.createServer(async (req, res) => {
           }),
         );
       } catch (error) {
-        if (error?.code === "EPORTAL_PROFILE_BUSY") {
-          sendProfileBusyError(res, error);
-          return;
-        }
-        const status =
-          error?.statusCode ||
-          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
-        sendError(
-          res,
-          status,
-          error?.message || "Unable to load the AIS course.",
-          error?.code || "AIS_COURSE_UNAVAILABLE",
-        );
+        sendPortalFailure(res, error, "Unable to load the AIS course.", "AIS_COURSE_UNAVAILABLE");
       }
       return;
     }
@@ -1251,24 +1201,10 @@ const server = http.createServer(async (req, res) => {
           1,
           Math.min(999, Number(url.searchParams.get("page") || 1) || 1),
         );
-        const force = /^(1|true|yes)$/i.test(
-          String(url.searchParams.get("refresh") || ""),
-        );
+        const force = wantsRefresh(url);
         sendJson(res, 200, await getAisAnnouncements({ page, force }));
       } catch (error) {
-        if (error?.code === "EPORTAL_PROFILE_BUSY") {
-          sendProfileBusyError(res, error);
-          return;
-        }
-        const status =
-          error?.statusCode ||
-          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
-        sendError(
-          res,
-          status,
-          error?.message || "Unable to load AIS announcements.",
-          error?.code || "AIS_ANNOUNCEMENTS_UNAVAILABLE",
-        );
+        sendPortalFailure(res, error, "Unable to load AIS announcements.", "AIS_ANNOUNCEMENTS_UNAVAILABLE");
       }
       return;
     }
@@ -1278,28 +1214,14 @@ const server = http.createServer(async (req, res) => {
       url.pathname.match(/^\/api\/ais\/announcements\/(\d+)$/);
     if (aisAnnouncementMatch) {
       try {
-        const force = /^(1|true|yes)$/i.test(
-          String(url.searchParams.get("refresh") || ""),
-        );
+        const force = wantsRefresh(url);
         sendJson(
           res,
           200,
           await getAisAnnouncement(Number(aisAnnouncementMatch[1]), { force }),
         );
       } catch (error) {
-        if (error?.code === "EPORTAL_PROFILE_BUSY") {
-          sendProfileBusyError(res, error);
-          return;
-        }
-        const status =
-          error?.statusCode ||
-          (error?.code === "EPORTAL_LOGIN_REQUIRED" ? 401 : 502);
-        sendError(
-          res,
-          status,
-          error?.message || "Unable to load the AIS announcement.",
-          error?.code || "AIS_ANNOUNCEMENT_UNAVAILABLE",
-        );
+        sendPortalFailure(res, error, "Unable to load the AIS announcement.", "AIS_ANNOUNCEMENT_UNAVAILABLE");
       }
       return;
     }
@@ -1320,9 +1242,7 @@ const server = http.createServer(async (req, res) => {
       try {
         const result = await logoutServerPortalSession();
         clearActivityRelaySessions();
-        clearClassScheduleCache();
-        clearAbsenceListCache();
-        clearAisPortalCache();
+        clearAisCaches();
         await clearTronclassSession();
         await clearLibrarySession();
         sendJson(res, 200, result);
@@ -1359,9 +1279,7 @@ const server = http.createServer(async (req, res) => {
           attach: body?.attach !== false,
         });
         if (started?.attached !== true) {
-          clearClassScheduleCache();
-          clearAbsenceListCache();
-          clearAisPortalCache();
+          clearAisCaches();
         }
         sendJson(res, 200, started);
       } catch (error) {

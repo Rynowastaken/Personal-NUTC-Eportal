@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "demo/**"
+      - "public/hub-core.js"
       - "public/ais.js"
       - "public/ais.css"
       - "public/library.js"
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - "demo/**"
+      - "public/hub-core.js"
       - "public/ais.js"
       - "public/ais.css"
       - "public/library.js"

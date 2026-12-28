@@ -150,14 +150,6 @@ a { text-underline-offset: .2em; }
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
-.live-tile-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
-.live-tile-chip {
-  border: 1px solid var(--glass-edge);
-  border-radius: 3px;
-  padding: .1rem .4rem;
-  color: var(--muted);
-  font-size: .7rem;
-}
 button.live-tile { cursor: pointer; font: inherit; }
 .live-tile:focus-visible {
   outline: 2px solid var(--primary);

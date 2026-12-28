@@ -12,6 +12,7 @@ or SSO flows while making visual-only changes.
 | `server.js` | HTTP route dispatch, response headers, launch jobs, service lifecycle |
 | `src/portal-session.js` | Server-owned Playwright browser session, profile locks, ePortal handoff |
 | `src/login-bridge.js` | Interactive ePortal login flow and CAPTCHA handoff |
+| `src/profile-busy.js` | The shared 409 reply while the ePortal browser profile is in use |
 | `src/server-update.js` | Git update + Vite rebuild before dashboard-triggered restart |
 | `src/class-schedule.js`, `src/absence-list.js` | AIS scraping and cache |
 | `src/dashboard-preferences.js` | Appearance and shortcut persistence |
@@ -20,6 +21,7 @@ or SSO flows while making visual-only changes.
 | `public/app.js` | Dashboard state and event handling |
 | `public/dashboard-cards.js` | Shared native-card rendering for modules and custom links |
 | `public/theme.js` | Theme and background appearance settings |
+| `public/hub-core.js` | DOM, icon, link and API-error helpers shared by the AIS, Library and TronClass pages; loaded before each |
 | `frontend/src/` | Compiled Tailwind styles and React/shadcn component source |
 | `test/` | Node's built-in test runner: unit and structure-regression tests |
 | `scripts/check-syntax.mjs` | Discovers source JavaScript automatically for `node --check` |
@@ -143,10 +145,12 @@ service environment variable `NUTC_NPM_CLI_PATH` to its absolute path and
 restart the service. The server leaves the previous frontend assets intact
 when install or build fails.
 
-Static portal HTML, CSS and JavaScript are served with `Cache-Control:
-no-store`; each server boot also injects a unique `build` query parameter
-into its HTML asset references. The only immutable assets are versioned
-third-party vendor files.
+Each server boot injects a unique `build` query parameter into the CSS and
+JavaScript references in its HTML. A browser may keep a script or style whose
+`build` matches the running instance (`private, immutable`), so it downloads
+each one once per restart. Everything else that can be replaced stays
+`no-store`: HTML, unstamped files such as nested ES module imports, and URLs
+from an earlier instance. Third-party vendor files are immutable.
 
 ## Changes with elevated risk
 

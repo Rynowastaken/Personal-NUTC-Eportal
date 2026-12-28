@@ -147,26 +147,6 @@
   opacity: .55;
   cursor: not-allowed;
 }
-.custom-link-control--accent {
-  background: #4b3547;
-  background: color-mix(in srgb, var(--primary) 22%, #241d28);
-  border-color: var(--primary-ring);
-  color: var(--primary);
-}
-.custom-link-control--accent:hover:not(:disabled) {
-  background: #5b3c53;
-  background: color-mix(in srgb, var(--primary) 30%, #241d28);
-}
-.custom-link-control--primary {
-  background: var(--control-bg);
-  border-color: var(--control-border);
-  color: var(--control-text);
-}
-.custom-link-control--primary:hover:not(:disabled) {
-  background: var(--control-hover-bg);
-  border-color: var(--control-hover-border);
-  color: var(--control-hover-text);
-}
 .custom-link-control--danger {
   background: #653039;
   border-color: rgba(240, 113, 120, .55);

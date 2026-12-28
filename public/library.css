@@ -454,7 +454,7 @@ button.row:first-child { border-top: 0; }
 .mylist-toolbar {
   display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; margin-left: auto;
 }
-.mylist-actions, .mylist-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mylist-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mylist-hero-actions {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: flex-end;
 }
@@ -768,17 +768,6 @@ button.row:first-child { border-top: 0; }
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
   gap: 10px 14px; margin-top: 18px;
 }
-.pager-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
-.pager-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; }
-.pager-num { min-width: 32px; padding: 0 9px; font-weight: 500; }
-.pager-num[aria-current="page"] {
-  background: var(--primary-soft);
-  border-color: color-mix(in srgb, var(--primary) 55%, var(--edge));
-  color: var(--primary);
-  font-weight: 600;
-  opacity: 1;
-}
-.pager-ellipsis { color: var(--faint); font-size: 13px; padding: 0 3px; user-select: none; }
 .pager-jump { display: inline-flex; align-items: center; gap: 6px; }
 .pager-input {
   width: 72px; min-height: 32px; height: 32px; padding: 0 8px;
@@ -789,7 +778,6 @@ button.row:first-child { border-top: 0; }
 .pager .meta { margin: 0 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 600px) {
   .pager { flex-direction: column; gap: 10px; }
-  .pager-pages { order: -1; flex: 1 0 100%; }
 }
 .catalog-feed-foot {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;

@@ -47,6 +47,7 @@ test("Vite compiles Tailwind from existing HTML and new React components", async
   assert.match(tailwind, /\.\/public\/\*\.js/);
   assert.match(tailwind, /\.\/frontend\/src/);
   assert.match(vite, /outDir: process\.env\.NUTC_BUILD_OUT_DIR \|\| "public\/generated"/);
+  assert.match(vite, /copyPublicDir: false/, "the build must not mirror public/ into itself");
   assert.match(styles, /@tailwind base;/);
   assert.match(styles, /@tailwind utilities;/);
 });

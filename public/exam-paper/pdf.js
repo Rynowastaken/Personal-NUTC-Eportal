@@ -7,6 +7,39 @@
  *   proper multiply blending for highlighters.
  */
 
+const PDF_LIBRARIES = [
+  "/vendor/exam-paper/html2canvas.min.js",
+  "/vendor/exam-paper/jspdf.umd.min.js",
+];
+let pdfLibrariesLoading = null;
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.addEventListener("load", () => resolve(), { once: true });
+    script.addEventListener(
+      "error",
+      () => {
+        script.remove();
+        reject(new Error("PDF libraries failed to load."));
+      },
+      { once: true },
+    );
+    document.head.append(script);
+  });
+}
+
+// Over 600 KB that only an export needs, so nothing is fetched until the first
+// one. A failed load is forgotten so the next export can try again.
+function loadPdfLibraries() {
+  pdfLibrariesLoading ||= Promise.all(PDF_LIBRARIES.map(loadScript)).catch((error) => {
+    pdfLibrariesLoading = null;
+    throw error;
+  });
+  return pdfLibrariesLoading;
+}
+
 export function updatePrintPageRule(paperSpec) {
   let styleEl = document.getElementById("dynamic-print-page-style");
   if (!styleEl) {
@@ -34,6 +67,7 @@ export async function exportExamToPdf({
   onProgress,
   isCancelled,
 }) {
+  await loadPdfLibraries();
   const html2canvasFn = window.html2canvas;
   const JsPdfCtor = window.jspdf?.jsPDF;
   if (!html2canvasFn || !JsPdfCtor) {

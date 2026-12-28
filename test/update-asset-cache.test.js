@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
+  assetCacheControl,
   staticCacheControl,
   stampHtmlAssetRevision,
 } from "../src/static-assets.js";
@@ -13,6 +14,22 @@ test("replaceable UI assets are never cached as immutable", () => {
   assert.equal(staticCacheControl("dashboard.css", ".css"), "no-store");
   assert.equal(staticCacheControl("vendor/lucide.js", ".js"),
     "public, max-age=31536000, immutable");
+});
+
+test("only scripts and styles stamped by the running instance are kept by the browser", () => {
+  const kept = "private, max-age=31536000, immutable";
+  const script = { contentType: "text/javascript; charset=utf-8", cacheControl: "no-store" };
+  const style = { contentType: "text/css; charset=utf-8", cacheControl: "no-store" };
+  const page = { contentType: "text/html; charset=utf-8", cacheControl: "no-store" };
+  const vendor = { ...script, cacheControl: "public, max-age=31536000, immutable" };
+
+  assert.equal(assetCacheControl(script, "now", "now"), kept);
+  assert.equal(assetCacheControl(style, "now", "now"), kept);
+  assert.equal(assetCacheControl(script, "earlier", "now"), "no-store");
+  assert.equal(assetCacheControl(script, null, "now"), "no-store");
+  assert.equal(assetCacheControl(script, "", ""), "no-store");
+  assert.equal(assetCacheControl(page, "now", "now"), "no-store");
+  assert.equal(assetCacheControl(vendor, "now", "now"), vendor.cacheControl);
 });
 
 test("each server boot gives HTML links a fresh revision without changing external URLs", () => {
