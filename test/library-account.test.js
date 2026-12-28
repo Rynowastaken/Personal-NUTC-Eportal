@@ -14,6 +14,7 @@ import {
   parseNotices,
   parseRequests,
   readPatronToken,
+  withLoginDomain,
 } from "../src/library-account.js";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "nutc-library-account-"));
@@ -232,7 +233,8 @@ test("the sign-in window walks through Microsoft's steps and never saves the pas
   assert.equal(state.step.kind, "email");
   const emailStep = state.step.stepId;
 
-  state = await account.applyLoginAction(token, { stepId: emailStep, fields: { "field-0": "me@example.test", evil: "x" } });
+  state = await account.applyLoginAction(token, { stepId: emailStep, fields: { "field-0": " s0000 ", evil: "x" } });
+  assert.deepEqual(browser.typed, [["登入", "field-0", "s0000@ad1.nutc.edu.tw"]]);
   assert.equal(state.step.kind, "password");
 
   // A late click meant for the previous page must not type into this one.
@@ -247,6 +249,7 @@ test("the sign-in window walks through Microsoft's steps and never saves the pas
 
   state = await account.applyLoginAction(token, { stepId: state.step.stepId, fields: { "field-0": PASSWORD } });
   assert.equal(state.step.kind, "stay");
+  assert.equal(browser.typed.at(-1)[2], PASSWORD, "only the account gets the domain");
   assert.doesNotMatch(JSON.stringify(state), new RegExp(PASSWORD));
 
   state = await account.applyLoginAction(token, { stepId: state.step.stepId, choice: "choice-1" });
@@ -262,6 +265,13 @@ test("the sign-in window walks through Microsoft's steps and never saves the pas
   assert.equal(overview.connected, true);
   assert.equal(overview.loans[0].dueDate, "2027-02-22");
   assert.equal(browser.opened, 1, "the pass from the login must be reused");
+});
+
+test("the school domain is added only when none was typed", () => {
+  assert.equal(withLoginDomain("s0000"), "s0000@ad1.nutc.edu.tw");
+  assert.equal(withLoginDomain(" me@example.test "), "me@example.test");
+  assert.equal(withLoginDomain("  "), "");
+  assert.equal(withLoginDomain(undefined), "");
 });
 
 test("a step that is still changing is not shown as the next one", async () => {

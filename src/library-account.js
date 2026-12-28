@@ -45,6 +45,7 @@ export const LIBRARY_LOGIN_URL = `${PRIMO_ORIGIN}/primaws/suprimaExtLogin?${new 
 const LOGIN_TTL_MS = 10 * 60_000;
 const LOGIN_IDLE_MS = 3 * 60_000;
 const LOGIN_ACTION_WAIT_MS = 8_000;
+const LOGIN_DOMAIN = "ad1.nutc.edu.tw";
 // Steps slide in and out, so a new one counts only once it has stopped changing.
 const LOGIN_STEP_SETTLE_MS = 600;
 const CATALOG_LOGIN_WAIT_MS = 30_000;
@@ -415,6 +416,12 @@ async function closeContext(context) {
 // ---------------------------------------------------------------------------
 // Service
 
+/** School accounts share one domain, so typing it is optional. */
+export function withLoginDomain(value) {
+  const account = String(value ?? "").trim();
+  return !account || account.includes("@") ? account : `${account}@${LOGIN_DOMAIN}`;
+}
+
 export function createLibraryAccount({
   profileDir = LIBRARY_PROFILE_DIR,
   openContext = openLibraryContext,
@@ -771,7 +778,8 @@ export function createLibraryAccount({
           if (field.kind === "checkbox") {
             await target(field.key).setChecked(values[field.key] === true, { timeout: 5_000 });
           } else {
-            await target(field.key).fill(String(values[field.key] ?? "").slice(0, 512), {
+            const typed = String(values[field.key] ?? "").slice(0, 512);
+            await target(field.key).fill(field.kind === "email" ? withLoginDomain(typed) : typed, {
               timeout: 5_000,
             });
           }

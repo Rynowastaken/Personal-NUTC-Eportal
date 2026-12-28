@@ -3200,7 +3200,7 @@
   const LOGIN_STEPS = {
     email: {
       title: "輸入學校 Microsoft 365 帳號",
-      hint: "帳號為 s＋學號＋@ad1.nutc.edu.tw。",
+      hint: "輸入 s＋學號即可，會自動加上 @ad1.nutc.edu.tw。",
     },
     password: {
       title: "輸入密碼",
@@ -3344,8 +3344,9 @@
             h("input", {
               id,
               class: "input",
-              type: field.kind === "password" ? "password" : field.kind === "email" ? "email" : "text",
-              inputmode: field.kind === "code" ? "numeric" : null,
+              // Not type="email": the domain is optional, and that type would insist on it.
+              type: field.kind === "password" ? "password" : "text",
+              inputmode: field.kind === "code" ? "numeric" : field.kind === "email" ? "email" : null,
               autocomplete: LOGIN_AUTOCOMPLETE[field.kind] || "off",
               autocapitalize: "none",
               spellcheck: "false",
