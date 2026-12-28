@@ -12,20 +12,12 @@ process.env.LIBRARY_DATA_DIR = TEST_LIBRARY_DATA_DIR;
 
 const {
   __setHandoffProviderForTests,
-  addOpacMyListItem,
   clearLibrarySession,
   fetchBookEnrichment,
   fetchLibraryCover,
   getLibraryCatalogAvailability,
-  getLibraryCatalogItem,
-  getLibraryCatalogMarc,
-  getOpacHoldPreview,
-  getOpacMyLists,
   handleLibraryRequest,
   isAllowedCoverUrl,
-  keepLibrarySessionAlive,
-  loginOpacPatron,
-  placeOpacHold,
   prefetchCatalogCovers,
   searchLibraryCatalog,
   warmLibraryWorkspace,
@@ -82,7 +74,6 @@ function makeHandlers() {
 
 test("isAllowedCoverUrl permits only safe HTTPS cover CDN/catalog hosts", () => {
   assert.equal(isAllowedCoverUrl("https://cdnec.sanmin.com.tw/cover.jpg"), true);
-  assert.equal(isAllowedCoverUrl("https://ntit.ent.sirsidynix.net/img/a.png"), true);
   assert.equal(isAllowedCoverUrl("https://cover.openbd.jp/9784846021177.jpg"), true);
   assert.equal(isAllowedCoverUrl("http://cdnec.sanmin.com.tw/cover.jpg"), false);
   assert.equal(isAllowedCoverUrl("https://127.0.0.1/secret.png"), false);
@@ -91,14 +82,14 @@ test("isAllowedCoverUrl permits only safe HTTPS cover CDN/catalog hosts", () => 
   assert.equal(isAllowedCoverUrl("not-a-url"), false);
 });
 
-test("handleLibraryRequest dispatches overview, catalog, renew, databases, rooms, cover, download, and open routes", async () => {
+test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover, download, and open routes", async () => {
   const handlers = makeHandlers();
   const seen = [];
 
   const deps = {
     overviewFn: async ({ force }) => {
       seen.push(["overview", force]);
-      return { summary: { checkoutsCount: 1 } };
+      return { downloads: [] };
     },
     searchCatalogFn: async (opts) => {
       seen.push(["search", opts]);
@@ -106,14 +97,11 @@ test("handleLibraryRequest dispatches overview, catalog, renew, databases, rooms
     },
     catalogAvailabilityFn: async (ids) => {
       seen.push(["availability", ids]);
-      return { items: { 226822: { availableCount: 1, totalCount: 2, holdsCount: 0, holdable: true } } };
+      return { items: { "991004226549710126": { availabilityStatus: "available" } } };
     },
     catalogItemFn: async (path) => ({ title: "Demo Book", detailPath: path }),
-    renewFn: async (itemIds) => ({ message: `Renewed ${itemIds.length}`, results: [] }),
+    marcFn: async (id) => ({ titleId: id, entries: [{ tag: "245", indicators: "10", text: "測試書" }] }),
     databasesFn: async (opts) => ({ count: 0, items: [], opts }),
-    availabilityFn: async (opts) => ({ year: Number(opts.year) || 2026, month: 11, days: [] }),
-    bookCarrelFn: async (payload) => ({ message: `Booked room ${payload.room}` }),
-    cancelCarrelFn: async (targetId) => ({ cancelled: true, targetId }),
     coverFn: async () => ({
       contentType: "image/jpeg",
       buffer: Buffer.from([1, 2, 3]),
@@ -187,36 +175,46 @@ test("handleLibraryRequest dispatches overview, catalog, renew, databases, rooms
     ]);
   }
 
-  // POST /api/library/opac/renew + /api/library/rooms/carrel/book + /cancel
-  for (const [path, body, expectSub] of [
-    ["/api/library/opac/renew", { itemIds: ["A", "B"] }, "Renewed 2"],
-    ["/api/library/rooms/carrel/book", { room: "3" }, "Booked room 3"],
-    ["/api/library/rooms/carrel/cancel", { targetId: "carrel-1" }, "carrel-1"],
-  ]) {
-    const res = makeMockRes();
-    await handleLibraryRequest(
-      { method: "POST", _body: body },
-      res,
-      new URL(`http://localhost${path}`),
-      handlers,
-      deps,
-    );
-    assert.equal(res.statusCode, 200);
-    assert.match(String(res.body), new RegExp(expectSub));
-  }
-
-  // GET /api/library/catalog/availability?ids=226822,306166
+  // GET /api/library/catalog/marc
   {
     const res = makeMockRes();
     await handleLibraryRequest(
       { method: "GET" },
       res,
-      new URL("http://localhost/api/library/catalog/availability?ids=226822,306166"),
+      new URL("http://localhost/api/library/catalog/marc?id=991004226549710126"),
       handlers,
       deps,
     );
     assert.equal(res.statusCode, 200);
-    assert.match(String(res.body), /226822/);
+    assert.equal(JSON.parse(res.body).titleId, "991004226549710126");
+    assert.equal(JSON.parse(res.body).entries[0].text, "測試書");
+  }
+
+  // Loans, holds, lists and rooms moved to the school's own pages.
+  for (const [method, path] of [
+    ["POST", "/api/library/opac/login"],
+    ["GET", "/api/library/opac/mylists"],
+    ["POST", "/api/library/opac/hold"],
+    ["POST", "/api/library/opac/renew"],
+    ["GET", "/api/library/rooms/carrel/availability"],
+    ["POST", "/api/library/rooms/carrel/book"],
+  ]) {
+    const url = new URL(`http://localhost${path}`);
+    assert.equal(await handleLibraryRequest({ method }, makeMockRes(), url, handlers, deps), false);
+  }
+
+  // GET /api/library/catalog/availability?ids=991004226549710126,991004256499710126
+  {
+    const res = makeMockRes();
+    await handleLibraryRequest(
+      { method: "GET" },
+      res,
+      new URL("http://localhost/api/library/catalog/availability?ids=991004226549710126,991004256499710126"),
+      handlers,
+      deps,
+    );
+    assert.equal(res.statusCode, 200);
+    assert.match(String(res.body), /991004226549710126/);
   }
 
   // GET /api/library/cover?isbn=... sets strict image headers and forwards isbn
@@ -264,19 +262,19 @@ test("handleLibraryRequest dispatches overview, catalog, renew, databases, rooms
     await handleLibraryRequest(
       { method: "GET" },
       res,
-      new URL("http://localhost/library/open/carrel"),
+      new URL("http://localhost/library/open/recommend"),
       handlers,
       deps,
     );
     assert.equal(res.statusCode, 302);
-    assert.equal(res.headers.location, "https://library.nutc.edu.tw/sso/target/carrel");
+    assert.equal(res.headers.location, "https://library.nutc.edu.tw/sso/target/recommend");
     assert.equal(res.headers["referrer-policy"], "no-referrer");
 
     const loginRes = makeMockRes();
     await handleLibraryRequest(
       { method: "GET" },
       loginRes,
-      new URL("http://localhost/library/open/carrel"),
+      new URL("http://localhost/library/open/recommend"),
       handlers,
       {
         openTargetFn: async () => {
@@ -357,13 +355,20 @@ test("searchLibraryCatalog rejects invalid sort orders and malformed facet tags 
   );
 });
 
-test("getLibraryCatalogAvailability rejects empty or non-numeric IDs", async () => {
+test("getLibraryCatalogAvailability rejects empty, foreign, or too many IDs", async () => {
   await assert.rejects(
     () => getLibraryCatalogAvailability(""),
     (err) => err?.code === "LIBRARY_INVALID_PARAM" && err?.statusCode === 400,
   );
   await assert.rejects(
-    () => getLibraryCatalogAvailability("123,abc"),
+    () => getLibraryCatalogAvailability("991004226549710126,226822"),
+    (err) => err?.code === "LIBRARY_INVALID_PARAM" && err?.statusCode === 400,
+  );
+  await assert.rejects(
+    () =>
+      getLibraryCatalogAvailability(
+        Array.from({ length: 49 }, (_, i) => `9910042265497${100 + i}`).join(","),
+      ),
     (err) => err?.code === "LIBRARY_INVALID_PARAM" && err?.statusCode === 400,
   );
 });
@@ -701,18 +706,7 @@ test("fetchLibraryCover throttles cdnec.sanmin.com.tw, reuses cookies, retries t
     // GET /api/library/cover returns ETag and responds 304 when If-None-Match matches
     const res304 = makeMockRes();
     const deps = {
-      overviewFn: async () => ({}),
-      catalogFn: async () => ({ items: [] }),
-      availabilityFn: async () => ({ availability: {} }),
-      itemDetailFn: async () => ({}),
-      renewFn: async () => ({}),
-      databasesFn: async () => ({}),
-      calendarFn: async () => ({}),
-      bookCarrelFn: async () => ({}),
-      cancelCarrelFn: async () => ({}),
       coverFn: async () => ({ contentType: "image/jpeg", buffer: fakeJpeg, etag: hits[0].etag }),
-      downloadFn: async () => ({}),
-      openUrlFn: async () => OPAC_ORIGIN,
     };
     await handleLibraryRequest(
       { method: "GET", headers: { "if-none-match": hits[0].etag } },
@@ -757,7 +751,7 @@ test("prefetchCatalogCovers preserves proxy url from normalized items for exact 
 
   try {
     let fetchCount = 0;
-    const expectedUrl = "https://ntit.ent.sirsidynix.net/custom/cover.jpg";
+    const expectedUrl = "https://covers.openlibrary.org/custom/cover.jpg";
     globalThis.fetch = async (input) => {
       const u = String(input);
       if (u === expectedUrl) {
@@ -824,117 +818,12 @@ test("searchLibraryCatalog validates pageSize and handleLibraryRequest forwards 
   assert.equal(capturedSearch.page, "2");
 });
 
-test("getLibraryCatalogAvailability chunks 36 IDs into parallel 24 + 12 OPAC requests and rejects > 48", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  const tooMany = Array.from({ length: 49 }, (_, i) => String(100000 + i)).join(",");
-  await assert.rejects(
-    () => getLibraryCatalogAvailability(tooMany),
-    (err) => err?.code === "LIBRARY_INVALID_PARAM" && err?.statusCode === 400,
-  );
-
-  const fetchedUrls = [];
-  globalThis.fetch = async (input) => {
-    const u = String(input);
-    fetchedUrls.push(u);
-    const matches = [...u.matchAll(/SD_ILS:(\d+)/g)].map((m) => m[1]);
-    return new Response(
-      JSON.stringify(
-        matches.map((id) => ({
-          titleId: id,
-          availableCount: "1",
-          copyCount: "2",
-          holdCount: "0",
-          holdable: true,
-        })),
-      ),
-      { status: 200, headers: { "content-type": "application/json" } },
-    );
-  };
-
-  try {
-    const ids36 = Array.from({ length: 36 }, (_, i) => String(200000 + i)).join(",");
-    const res = await getLibraryCatalogAvailability(ids36);
-    assert.equal(Object.keys(res.items).length, 36);
-    assert.equal(fetchedUrls.length, 2);
-    const batchSizes = fetchedUrls.map((u) => [...u.matchAll(/SD_ILS:(\d+)/g)].length);
-    assert.deepEqual(batchSizes, [24, 12]);
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
-});
-
 test("library UI exposes persisted catalogPageSize selector with 12/24/36/48 options", async () => {
   const js = await read("../public/library.js");
   assert.match(js, /id:\s*"catalogPageSizeSelect"/);
   assert.match(js, /nutc\.library\.catalogPageSize/);
   for (const n of ["12", "24", "36", "48"]) {
     assert.match(js, new RegExp(`\\["${n}",\\s*"每頁 ${n} 筆"\\]`));
-  }
-});
-
-test("getLibraryCatalogItem merges OPAC lookuptitleinfo shelf zones (e.g. 10F中文書區) into holdings", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  const detailPath = "/client/zh_TW/NUTC/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:999001/one";
-
-  globalThis.fetch = async (input) => {
-    const u = String(input);
-    if (u.includes(":loadavailability")) {
-      return new Response(
-        JSON.stringify([
-          { titleId: "999001", availableCount: "1", copyCount: "2", holdCount: "0", holdable: true },
-        ]),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    if (u.includes(":lookuptitleinfo")) {
-      return new Response(
-        JSON.stringify({
-          childRecords: [
-            { LIBRARY: "臺中科技大學 - 三民總館", barcode: "389752", SD_ITEM_STATUS: "10F中文書區" },
-            { LIBRARY: "臺中科技大學 - 三民總館", barcode: "389753", SD_ITEM_STATUS: "到期 2026/12/7" },
-          ],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    if (u.includes("/search/detailnonmodal/")) {
-      return new Response(
-        `
-          <div class="displayElementText INITIAL_TITLE_SRCH">中文現代詩選</div>
-          <table>
-            <tr class="detailItemsTableRow">
-              <td class="detailItemsTable_LIBRARY"><div id="asyncFieldDefault0">臺中科技大學 - 三民總館</div></td>
-              <td class="detailItemsTable_ITYPE">圖書</td>
-              <td class="detailItemsTable_BARCODE">389752</td>
-              <td class="detailItemsTable_CALLNUMBER">861.57 1323 114</td>
-              <td class="detailItemsTable_SD_ITEM_STATUS"><div id="asyncFieldDefault1">未知</div></td>
-            </tr>
-            <tr class="detailItemsTableRow">
-              <td class="detailItemsTable_LIBRARY"><div id="asyncFieldDefault2">臺中科技大學 - 三民總館</div></td>
-              <td class="detailItemsTable_ITYPE">圖書</td>
-              <td class="detailItemsTable_BARCODE">389753</td>
-              <td class="detailItemsTable_CALLNUMBER">861.57 1323 114 c.2</td>
-              <td class="detailItemsTable_SD_ITEM_STATUS"><div id="asyncFieldDefault3">未知</div></td>
-            </tr>
-          </table>
-        `,
-        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-      );
-    }
-    return new Response("", { status: 404 });
-  };
-
-  try {
-    const item = await getLibraryCatalogItem(detailPath);
-    assert.equal(item.holdings.length, 2);
-    assert.equal(item.holdings[0].status, "10F中文書區");
-    assert.equal(item.holdings[1].status, "到期 2026/12/7");
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
   }
 });
 
@@ -959,64 +848,6 @@ test("library catalog supports infinite scrolling with append-only DOM updates",
   assert.match(css, /\.infinite-sentinel\s*\{/);
 });
 
-test("searchLibraryCatalog resolves single-hit SirsiDynix detail redirect instead of returning empty list", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  const detailUrl =
-    "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:858267/one";
-
-  globalThis.fetch = async (input) => {
-    const u = String(input);
-    if (u.includes("/search/results")) {
-      return new Response("", {
-        status: 302,
-        headers: { Location: detailUrl },
-      });
-    }
-    if (u === detailUrl) {
-      return new Response(
-        `
-          <div class="displayElementText text-p INITIAL_TITLE_SRCH">賜給名偵探甜美的死亡</div>
-          <div class="displayElementText text-p INITIAL_AUTHOR_SRCH">方丈貴惠, 1984- 著</div>
-          <div class="displayElementText text-p PUBLICATION_INFO">臺北市 : 獨步文化, 2023[民112]</div>
-          <div class="displayElementText text-p ISBN">9786267226278</div>
-          <table>
-            <tr class="detailItemsTableRow">
-              <td class="detailItemsTable_LIBRARY">臺中科技大學 - 三民總館</td>
-              <td class="detailItemsTable_CALLNUMBER">861.57 0555-2 112</td>
-              <td class="detailItemsTable_BARCODE">382599</td>
-            </tr>
-          </table>
-        `,
-        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-      );
-    }
-    if (u.includes(":loadavailability")) {
-      return new Response(
-        JSON.stringify([
-          { titleId: "858267", availableCount: "1", copyCount: "1", holdCount: "0", holdable: true },
-        ]),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    return new Response("", { status: 404 });
-  };
-
-  try {
-    const res = await searchLibraryCatalog({ q: "9786267226278" });
-    assert.equal(res.totalResults, 1);
-    assert.equal(res.totalPages, 1);
-    assert.equal(res.items.length, 1);
-    assert.equal(res.items[0].id, "858267");
-    assert.equal(res.items[0].title, "賜給名偵探甜美的死亡");
-    assert.equal(res.items[0].author, "方丈貴惠 著");
-    assert.equal(res.items[0].callNumber, "861.57 0555-2 112");
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
-});
-
 test("handleLibraryRequest manages persisted library favorites and UI exposes /library/favorites", async () => {
   const store = new DashboardPreferenceStore();
   // Prevent touching real data file in unit tests
@@ -1029,11 +860,11 @@ test("handleLibraryRequest manages persisted library favorites and UI exposes /l
       {
         method: "POST",
         _body: {
-          id: "858267",
+          id: "991003990459710126",
           title: "賜給名偵探甜美的死亡",
           author: "方丈貴惠 著",
           isbn: "9786267226278",
-          detailPath: "/client/zh_TW/NUTC/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:858267/one",
+          detailPath: "/nde/fulldisplay?docid=alma991003990459710126",
           coverProxyUrl: "/api/library/cover?isbn=9786267226278",
         },
       },
@@ -1047,7 +878,11 @@ test("handleLibraryRequest manages persisted library favorites and UI exposes /l
   assert.equal(postRes.statusCode, 200);
   const posted = JSON.parse(postRes.body);
   assert.equal(posted.items.length, 1);
-  assert.equal(posted.items[0].id, "858267");
+  assert.equal(posted.items[0].id, "991003990459710126");
+  assert.equal(
+    posted.items[0].detailPath,
+    "/nde/fulldisplay?docid=alma991003990459710126",
+  );
 
   const getRes = makeMockRes();
   await handleLibraryRequest(
@@ -1064,7 +899,7 @@ test("handleLibraryRequest manages persisted library favorites and UI exposes /l
   await handleLibraryRequest(
     { method: "DELETE" },
     delRes,
-    new URL("http://localhost/api/library/favorites/858267"),
+    new URL("http://localhost/api/library/favorites/991003990459710126"),
     handlers,
     { favoritesStore: store },
   );
@@ -1082,249 +917,7 @@ test("handleLibraryRequest manages persisted library favorites and UI exposes /l
   assert.match(css, /\.book-row-action::after/);
 });
 
-test("handleLibraryRequest dispatches OPAC My Lists proxy routes", async () => {
-  const handlers = makeHandlers();
-  const calls = [];
-  const samplePayload = {
-    ok: true,
-    activeListId: "42",
-    activeListName: "專題書單",
-    canSaveTemp: false,
-    canCreateList: true,
-    lists: [
-      { id: "42", name: "專題書單", isTemp: false, active: true, count: 1, canDelete: true },
-      { id: "0", name: "臨時清單", isTemp: true, active: false, count: 0, canDelete: false },
-    ],
-    items: [{ id: "858267", title: "賜給名偵探甜美的死亡" }],
-  };
-
-  const deps = {
-    opacMyListsFn: async (opts) => {
-      calls.push(["get", opts]);
-      return samplePayload;
-    },
-    opacMyListCreateFn: async (opts) => {
-      calls.push(["create", opts]);
-      return samplePayload;
-    },
-    opacMyListDeleteFn: async (opts) => {
-      calls.push(["deleteList", opts]);
-      return { ...samplePayload, activeListId: "0", items: [] };
-    },
-    opacMyListAddFn: async (opts) => {
-      calls.push(["addItem", opts]);
-      return samplePayload;
-    },
-    opacMyListRemoveFn: async (opts) => {
-      calls.push(["removeItem", opts]);
-      return { ...samplePayload, items: [] };
-    },
-    opacMyListTransferFn: async (opts) => {
-      calls.push(["transfer", opts]);
-      return samplePayload;
-    },
-  };
-
-  const r1 = makeMockRes();
-  await handleLibraryRequest(
-    { method: "GET" },
-    r1,
-    new URL("http://localhost/api/library/opac/mylists?listId=42&refresh=1"),
-    handlers,
-    deps,
-  );
-  assert.equal(r1.statusCode, 200);
-
-  const r2 = makeMockRes();
-  await handleLibraryRequest(
-    { method: "POST", _body: { name: "新清單", fromTemp: false } },
-    r2,
-    new URL("http://localhost/api/library/opac/mylists/lists"),
-    handlers,
-    deps,
-  );
-  assert.equal(r2.statusCode, 200);
-
-  const r3 = makeMockRes();
-  await handleLibraryRequest(
-    { method: "POST", _body: { titleId: "858267", listId: "42" } },
-    r3,
-    new URL("http://localhost/api/library/opac/mylists/items"),
-    handlers,
-    deps,
-  );
-  assert.equal(r3.statusCode, 200);
-
-  const r4 = makeMockRes();
-  await handleLibraryRequest(
-    { method: "DELETE" },
-    r4,
-    new URL("http://localhost/api/library/opac/mylists/items/858267?listId=42"),
-    handlers,
-    deps,
-  );
-  assert.equal(r4.statusCode, 200);
-
-  const r5 = makeMockRes();
-  await handleLibraryRequest(
-    { method: "POST", _body: { titleIds: ["858267"], fromListId: "42", destListId: "0", mode: "COPY" } },
-    r5,
-    new URL("http://localhost/api/library/opac/mylists/items/transfer"),
-    handlers,
-    deps,
-  );
-  assert.equal(r5.statusCode, 200);
-
-  const r6 = makeMockRes();
-  await handleLibraryRequest(
-    { method: "DELETE" },
-    r6,
-    new URL("http://localhost/api/library/opac/mylists/lists/42"),
-    handlers,
-    deps,
-  );
-  assert.equal(r6.statusCode, 200);
-
-  assert.deepEqual(calls, [
-    ["get", { listId: "42", force: true }],
-    ["create", { name: "新清單", fromTemp: false }],
-    ["addItem", { titleId: "858267", listId: "42", makeDefault: false }],
-    ["removeItem", { titleIds: ["858267"], listId: "42" }],
-    ["transfer", { titleIds: ["858267"], fromListId: "42", destListId: "0", mode: "COPY" }],
-    ["deleteList", { listId: "42" }],
-  ]);
-});
-
-test("loginOpacPatron handles showLoginError and persists OPAC session cookie on success", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  let signedIn = false;
-
-  const unauthHtml = `
-    <a id="listLoginLink" href="#">登入</a>
-    <div id="loginFormZone" class="loginForm t-zone">
-      <form id="loginPageForm" method="post" action="/client/zh_TW/NUTC/search/mylists.template.patronloginform.loginpageform/true?">
-        <input type="hidden" name="t:formdata" value="FD_LOGIN" />
-        <input id="textfield" name="textfield" type="text" />
-        <input id="textfield_0" name="textfield_0" type="text" />
-        <input id="hidden" name="hidden" type="hidden" value="SYMWS" />
-        <input id="j_username" name="j_username" type="text" />
-        <input id="j_password" name="j_password" type="password" />
-        <input id="submit_0" name="submit_0" type="submit" value="登入" />
-      </form>
-    </div>
-  `;
-  const authHtml = `
-    <ul id="myLists_lists">
-      <li id="lists_li:0" class="selected">
-        <a class="myListLink" href="/client/zh_TW/NUTC/search/mylists/0?">臨時清單 (0)</a>
-      </li>
-    </ul>
-    <div id="myListTitle"><span class="myListName">臨時清單</span></div>
-  `;
-
-  globalThis.fetch = async (input, init = {}) => {
-    const u = String(input);
-    const cookieHdr = init?.headers?.Cookie || "";
-    if (u.includes("mylists.template.patronloginform.loginpageform")) {
-      const bodyStr = String(init.body || "");
-      const params = new URLSearchParams(bodyStr);
-      assert.equal(params.get("t:formdata"), "FD_LOGIN");
-      assert.equal(params.get("hidden"), "SYMWS");
-      if (params.get("j_password") !== "goodpass") {
-        return new Response(
-          JSON.stringify({
-            inits: [
-              "PatronLogin.showLoginError(true, '\\u767B\\u5165\\u5931\\u6557\\u3002\\u518D\\u8A66\\u4E00\\u6B21\\u3002');",
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      signedIn = true;
-      return new Response(
-        JSON.stringify({ zones: {} }),
-        {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-            "set-cookie": "JSESSIONID=OPAC_SESSION_OK; Path=/; HttpOnly",
-          },
-        },
-      );
-    }
-    if (u.includes("/search/mylists")) {
-      const hasSession = signedIn && cookieHdr.includes("JSESSIONID=OPAC_SESSION_OK");
-      return new Response(hasSession ? authHtml : unauthHtml, {
-        status: 200,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
-    }
-    return new Response("", { status: 404 });
-  };
-
-  try {
-    await assert.rejects(
-      () => loginOpacPatron({ username: "S1411501046", password: "wrong" }),
-      (err) =>
-        err?.code === "LIBRARY_OPAC_AUTH_FAILED" &&
-        err?.statusCode === 401 &&
-        err?.message === "登入失敗。再試一次。",
-    );
-
-    const ok = await loginOpacPatron({
-      username: "S1411501046",
-      password: "goodpass",
-    });
-    assert.deepEqual(ok, { ok: true });
-
-    const lists = await getOpacMyLists({ force: true });
-    assert.equal(lists.activeListName, "臨時清單");
-    assert.equal(lists.lists.length, 1);
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
-});
-
-test("handleLibraryRequest dispatches POST /api/library/opac/login and UI exposes #opacLoginForm", async () => {
-  const [js, handlers] = await Promise.all([
-    read("../public/library.js"),
-    Promise.resolve({
-      sendJson(r, code, payload) {
-        r.statusCode = code;
-        r.body = JSON.stringify(payload);
-      },
-      sendError(r, code, message, errCode) {
-        r.statusCode = code;
-        r.body = JSON.stringify({ error: message, code: errCode });
-      },
-      readJsonBody: async (req) => req._body || {},
-    }),
-  ]);
-  assert.match(js, /id:\s*"opacLoginForm"/);
-  assert.match(js, /LIBRARY_OPAC_LOGIN_REQUIRED/);
-
-  let received = null;
-  const r = makeMockRes();
-  const handled = await handleLibraryRequest(
-    { method: "POST", _body: { username: "S123", password: "456" } },
-    r,
-    new URL("http://localhost/api/library/opac/login"),
-    handlers,
-    {
-      opacLoginFn: async (creds) => {
-        received = creds;
-        return { ok: true };
-      },
-    },
-  );
-  assert.equal(handled, true);
-  assert.equal(r.statusCode, 200);
-  assert.deepEqual(received, { username: "S123", password: "456" });
-});
-
-test("library workspace preloading wires server warmup and client snapshot/list/detail prefetch", async () => {
+test("library workspace preloading wires server warmup and client snapshot/detail prefetch", async () => {
   assert.equal(typeof warmLibraryWorkspace, "function");
   const [js, html] = await Promise.all([
     read("../public/library.js"),
@@ -1332,7 +925,6 @@ test("library workspace preloading wires server warmup and client snapshot/list/
   ]);
   assert.match(html, /rel="preload" href="\/fonts\/albert-sans\.woff2"/);
   assert.match(js, /function hydrateLibrarySnapshot\(/);
-  assert.match(js, /function scheduleAllListsPrefetch\(/);
   assert.match(js, /function scheduleWorkspacePreload\(/);
   assert.match(js, /function prefetchBookDetail\(/);
   assert.match(js, /function prefetchRouteData\(/);
@@ -1401,477 +993,3 @@ test("fetchLibraryCover resolves Japanese ISBNs via Kinokuniya/NDL and title-mat
   }
 });
 
-test("getLibraryCatalogMarc prefers SYMWS JSON and falls back to detailnonmodal HTML", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-
-  try {
-    // 1. Official SYMWS JSON path
-    globalThis.fetch = async (input) => {
-      const u = String(input);
-      if (u.includes("symws201604400947/rest/standard/lookupTitleInfo") && u.includes("titleID=865580")) {
-        return new Response(
-          JSON.stringify({
-            TitleInfo: [
-              {
-                BibliographicInfo: {
-                  MarcEntryInfo: [
-                    { entryID: "001", indicators: "  ", text: "865580" },
-                    { entryID: "245", indicators: "10", text: "偵探的五個季節" },
-                  ],
-                },
-              },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      return new Response("", { status: 404 });
-    };
-    const symwsMarc = await getLibraryCatalogMarc("SD_ILS:865580");
-    assert.equal(symwsMarc.titleId, "865580");
-    assert.equal(symwsMarc.source, "symws");
-    assert.equal(symwsMarc.entries[1].tag, "245");
-    assert.equal(symwsMarc.entries[1].text, "偵探的五個季節");
-
-    // 2. Fallback when SYMWS TLS/host fails
-    await clearLibrarySession();
-    globalThis.fetch = async (input) => {
-      const u = String(input);
-      if (u.includes("symws201604400947")) {
-        throw new Error("CERT_HAS_EXPIRED");
-      }
-      if (u.includes("/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:910001/one")) {
-        return new Response(
-          `<div class="displayElementText INITIAL_TITLE_SRCH">深入淺出系統設計</div>
-           <div class="displayElementText PERSONAL_AUTHOR">Alex Xu</div>
-           <div class="displayElementText ISBN">9789860000001</div>`,
-          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-        );
-      }
-      return new Response("", { status: 404 });
-    };
-    const fallbackMarc = await getLibraryCatalogMarc("910001");
-    assert.equal(fallbackMarc.source, "detail");
-    assert.equal(fallbackMarc.entries.find((e) => e.tag === "245")?.text, "深入淺出系統設計");
-    assert.equal(fallbackMarc.entries.find((e) => e.tag === "020")?.text, "9789860000001");
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
-});
-
-test("getOpacHoldPreview and placeOpacHold require OPAC auth and submit Tapestry hold requests", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  const submittedUrls = [];
-  let authed = false;
-
-  globalThis.fetch = async (input, init = {}) => {
-    const u = String(input);
-    if (u.includes("mylists.template.patronloginform.loginpageform")) {
-      authed = true;
-      return new Response(JSON.stringify({ zones: {} }), {
-        status: 200,
-        headers: {
-          "content-type": "application/json",
-          "set-cookie": "JSESSIONID=HOLD_SESSION_OK; Path=/; HttpOnly",
-        },
-      });
-    }
-    if (u.includes("/search/mylists")) {
-      if (authed) {
-        return new Response(
-          `<ul id="myLists_lists"><li id="lists_li:0" class="selected"><a href="#">臨時清單 (0)</a></li></ul>`,
-          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-        );
-      }
-      return new Response(
-        `<a id="listLoginLink" href="#">登入</a>
-         <form id="loginPageForm" method="post" action="/client/zh_TW/NUTC/search/mylists.template.patronloginform.loginpageform/true?">
-           <input type="hidden" name="t:formdata" value="FD_LOGIN" />
-           <input id="j_username" name="j_username" /><input id="j_password" name="j_password" />
-         </form>`,
-        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-      );
-    }
-    if (u.includes("/search/account")) {
-      if (!authed) {
-        return new Response(
-          `<form id="loginPageForm"><input id="j_username" name="j_username" /></form>`,
-          {
-            status: 200,
-            headers: { "content-type": "text/html; charset=utf-8" },
-          },
-        );
-      }
-      return new Response(`<div id="checkoutsTab">已登入</div>`, {
-        status: 200,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
-    }
-    if (u.includes("/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:865580/one")) {
-      return new Response(
-        `<a href="#" onclick="open('/client/zh_TW/NUTC/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:865580/false?d=ent:1')">現在預約</a>`,
-        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-      );
-    }
-    if (u.includes("detailnonmodal.detail.resultactions:placehold")) {
-      return new Response(
-        JSON.stringify({
-          inits: [
-            "PlaceHoldDialog.setup('現在預約','/client/zh_TW/NUTC/search/detailnonmodal.placeholdnonmobile:holditems?d=ent:1','',false);",
-          ],
-          content: `
-            <table id="holdTable">
-              <tr>
-                <td><div class="holdTitle" id="SD_ILS:865580">偵探的五個季節</div></td>
-                <td>
-                  <select id="pickupSelectSD_ILS:865580">
-                    <option value="SM" selected>臺中科技大學 - 三民總館</option>
-                    <option value="MS">臺中科技大學 - 民生分館</option>
-                  </select>
-                </td>
-                <td><input type="hidden" id="itemIdSD_ILS:865580" value="" /></td>
-              </tr>
-            </table>
-            <button onclick="submitHolds('1')">確定</button>
-          `,
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    if (u.includes("detailnonmodal.placeholdnonmobile:holditems") && init.method === "POST") {
-      submittedUrls.push(u);
-      return new Response(
-        JSON.stringify({
-          messages: { ok: "成功：偵探的五個季節（三民總館）" },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    return new Response("", { status: 404 });
-  };
-
-  try {
-    // 1. Login into OPAC first, then preview + submit hold
-    await loginOpacPatron({ username: "S1411501046", password: "good" });
-    const preview = await getOpacHoldPreview("865580");
-    assert.equal(preview.holdable, true);
-    assert.equal(preview.items[0].pickupOptions.length, 2);
-
-    const holdRes = await placeOpacHold({
-      titleId: "865580",
-      pickupLibrary: "MS",
-    });
-    assert.equal(holdRes.ok, true);
-    assert.equal(holdRes.pickupLibrary, "MS");
-    assert.equal(holdRes.message, "成功：偵探的五個季節（三民總館）");
-    assert.equal(
-      submittedUrls[0],
-      "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/detailnonmodal.placeholdnonmobile:holditems/1/SD_ILS:865580$007c$007c$007c/MS$007c$007c$007c/$N/false$007c$007c$007c/$N?d=ent:1",
-    );
-
-    // 2. Logged-in session whose OPAC account page requires login returns 401 LIBRARY_OPAC_LOGIN_REQUIRED
-    authed = false;
-    await assert.rejects(
-      () => getOpacHoldPreview("865580"),
-      (err) => err?.code === "LIBRARY_OPAC_LOGIN_REQUIRED" && err?.statusCode === 401,
-    );
-
-    // 3. Even if /search/account lacks #loginPageForm AND lacks patron markers, :placehold is never called
-    let calledPlaceHold = false;
-    const prevFetch = globalThis.fetch;
-    globalThis.fetch = async (input, init) => {
-      const u = String(input);
-      if (u.includes("/search/account")) {
-        return new Response("<html><body>OPAC Session Reset</body></html>", {
-          status: 200,
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
-      }
-      if (u.includes("resultactions:placehold")) {
-        calledPlaceHold = true;
-      }
-      return prevFetch(input, init);
-    };
-    await assert.rejects(
-      () => getOpacHoldPreview("865580"),
-      (err) => err?.code === "LIBRARY_OPAC_LOGIN_REQUIRED" && err?.statusCode === 401,
-    );
-    assert.equal(calledPlaceHold, false);
-
-    // 4. Full https:// detailnonmodal.detail.resultactions:placehold URL without /false gets /false appended before ?d=...
-    let requestedHoldUrl = "";
-    globalThis.fetch = async (input, init) => {
-      const u = String(input);
-      if (u.includes("/search/account")) {
-        return new Response(
-          "<html><body><div id='checkoutsTab'>借閱 總計: 0</div></body></html>",
-          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-        );
-      }
-      if (u.includes("/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:84337/one")) {
-        return new Response(
-          `<script>placeHold('https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:84337?d=ent%3A84337');</script>`,
-          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-        );
-      }
-      if (u.includes("resultactions:placehold/")) {
-        requestedHoldUrl = u;
-        return new Response(
-          JSON.stringify({
-            inits: [
-              {
-                evalScript: [
-                  "PlaceHoldDialog.setup('現在預約','/client/zh_TW/NUTC/search/detailnonmodal.placeholdnonmobile:holditems?d=ent%3A84337','',false);",
-                ],
-              },
-            ],
-            content: `<div class="holdTitle" id="SD_ILS:84337">經濟學</div><select id="pickupSelectSD_ILS:84337"><option value="SM" selected>三民總館</option></select><button onclick="submitHolds('1')">送出</button>`,
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      }
-      return prevFetch(input, init);
-    };
-    const fullUrlPreview = await getOpacHoldPreview("84337");
-    assert.equal(
-      requestedHoldUrl,
-      "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/detailnonmodal.detail.resultactions:placehold/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:84337/false?d=ent%3A84337",
-    );
-    assert.equal(fullUrlPreview.holdable, true);
-    assert.equal(fullUrlPreview.items[0].holdId, "SD_ILS:84337");
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
-});
-
-test("handleLibraryRequest routes MARC, hold preview, and hold submission endpoints", async () => {
-  const sendJson = (res, status, data) => {
-    res.writeHead(status, { "content-type": "application/json" });
-    res.end(JSON.stringify(data));
-  };
-  const sendError = (res, status, code, error) =>
-    sendJson(res, status, { code, error });
-
-  const calls = [];
-  const deps = {
-    marcFn: async (id) => {
-      calls.push(["marc", id]);
-      return { titleId: id, source: "symws", entries: [{ tag: "245", indicators: "10", text: "測試書" }] };
-    },
-    holdPreviewFn: async (id) => {
-      calls.push(["preview", id]);
-      return { titleId: id, holdable: true, items: [] };
-    },
-    holdFn: async (payload) => {
-      calls.push(["hold", payload]);
-      return { ok: true, message: "ok" };
-    },
-  };
-
-  {
-    const res = makeMockRes();
-    const handled = await handleLibraryRequest(
-      { method: "GET" },
-      res,
-      new URL("http://localhost/api/library/catalog/marc?id=865580"),
-      { sendJson, sendError, readJsonBody: async () => ({}) },
-      deps,
-    );
-    assert.equal(handled, true);
-    assert.equal(res.statusCode, 200);
-    assert.equal(JSON.parse(res.body).entries[0].text, "測試書");
-  }
-  {
-    const res = makeMockRes();
-    const handled = await handleLibraryRequest(
-      { method: "GET" },
-      res,
-      new URL("http://localhost/api/library/opac/hold/preview?id=865580"),
-      { sendJson, sendError, readJsonBody: async () => ({}) },
-      deps,
-    );
-    assert.equal(handled, true);
-    assert.equal(res.statusCode, 200);
-    assert.equal(JSON.parse(res.body).holdable, true);
-  }
-  {
-    const res = makeMockRes();
-    const handled = await handleLibraryRequest(
-      { method: "POST" },
-      res,
-      new URL("http://localhost/api/library/opac/hold"),
-      {
-        sendJson,
-        sendError,
-        readJsonBody: async () => ({ titleId: "865580", pickupLibrary: "SM", volume: "v.1" }),
-      },
-      deps,
-    );
-    assert.equal(handled, true);
-    assert.equal(res.statusCode, 200);
-    assert.equal(JSON.parse(res.body).ok, true);
-  }
-
-  assert.deepEqual(calls, [
-    ["marc", "865580"],
-    ["preview", "865580"],
-    ["hold", { titleId: "865580", path: "", pickupLibrary: "SM", volume: "v.1" }],
-  ]);
-});
-
-test("addOpacMyListItem verifies OPAC authentication before calling :addtolist", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  let addToListCalled = false;
-  let authed = false;
-
-  globalThis.fetch = async (input) => {
-    const u = String(input);
-    if (u.includes("/search/detailnonmodal/")) {
-      return new Response("<html></html>", {
-        status: 200,
-        headers: {
-          "content-type": "text/html",
-          "set-cookie": "JSESSIONID=ANON_OPAC; Path=/; HttpOnly",
-        },
-      });
-    }
-    if (u.includes("mylists.template.patronloginform.loginpageform")) {
-      authed = true;
-      return new Response(JSON.stringify({ zones: {} }), {
-        status: 200,
-        headers: {
-          "content-type": "application/json",
-          "set-cookie": "JSESSIONID=AUTH_OPAC; Path=/; HttpOnly",
-        },
-      });
-    }
-    if (u.includes("/search/mylists")) {
-      if (!authed) {
-        return new Response(
-          `<a id="listLoginLink" href="#">登入</a>
-           <form id="loginPageForm" method="post" action="/client/zh_TW/NUTC/search/mylists.template.patronloginform.loginpageform/true?">
-             <input type="hidden" name="t:formdata" value="FD_LOGIN" />
-             <input id="j_username" name="j_username" /><input id="j_password" name="j_password" />
-           </form>`,
-          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-        );
-      }
-      return new Response(
-        `<ul id="myLists_lists"><li id="lists_li:0" class="selected"><a href="#">臨時清單 (1)</a></li></ul>`,
-        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-      );
-    }
-    if (u.includes(":addtolist")) {
-      addToListCalled = true;
-      return new Response(JSON.stringify({ added: ["865580"] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }
-    return new Response("", { status: 404 });
-  };
-
-  try {
-    // 1. Unauthenticated caller without Server ePortal or OPAC session is rejected before :addtolist
-    await assert.rejects(
-      () => addOpacMyListItem({ titleId: "865580", listId: "0" }),
-      (err) =>
-        err?.code === "EPORTAL_LOGIN_REQUIRED" ||
-        (err?.code === "LIBRARY_OPAC_LOGIN_REQUIRED" && err?.statusCode === 401),
-    );
-    assert.equal(addToListCalled, false);
-
-    // 2. Logged-in OPAC caller passes pre-check and calls :addtolist cleanly
-    await loginOpacPatron({ username: "S1411501046", password: "good" });
-    const res = await addOpacMyListItem({ titleId: "865580", listId: "0" });
-    assert.equal(addToListCalled, true);
-    assert.deepEqual(res.added, ["865580"]);
-
-    // 3. Stale/anonymous OPAC cookie still triggers /search/mylists check -> 401 before :addtolist
-    authed = false;
-    addToListCalled = false;
-    await assert.rejects(
-      () => addOpacMyListItem({ titleId: "865580", listId: "0" }),
-      (err) =>
-        err?.code === "EPORTAL_LOGIN_REQUIRED" ||
-        (err?.code === "LIBRARY_OPAC_LOGIN_REQUIRED" && err?.statusCode === 401),
-    );
-    assert.equal(addToListCalled, false);
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
-});
-
-test("keepLibrarySessionAlive refreshes OPAC cookies and isolates public MARC lookups", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  let accountPings = 0;
-  let marcHadCookie = false;
-
-  globalThis.fetch = async (input, init = {}) => {
-    const u = String(input);
-    const cookieHdr = init?.headers?.Cookie || "";
-    if (u.includes("mylists.template.patronloginform.loginpageform")) {
-      return new Response(JSON.stringify({ zones: {} }), {
-        status: 200,
-        headers: {
-          "content-type": "application/json",
-          "set-cookie": "JSESSIONID=KEEPALIVE_OPAC_1; Path=/; HttpOnly",
-        },
-      });
-    }
-    if (u.includes("/search/mylists")) {
-      return new Response(
-        cookieHdr.includes("KEEPALIVE_OPAC")
-          ? `<ul id="myLists_lists"><li id="lists_li:0" class="selected"><a href="#">臨時清單 (0)</a></li></ul>`
-          : `<a id="listLoginLink" href="#">登入</a><form id="loginPageForm" action="/client/zh_TW/NUTC/search/mylists.template.patronloginform.loginpageform/true?"><input type="hidden" name="t:formdata" value="FD" /><input id="j_username" name="j_username" /><input id="j_password" name="j_password" /></form>`,
-        { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-      );
-    }
-    if (u.includes("/search/account")) {
-      accountPings += 1;
-      assert.match(cookieHdr, /JSESSIONID=KEEPALIVE_OPAC_1/);
-      return new Response(`<div id="checkoutsTab">已登入</div>`, {
-        status: 200,
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "set-cookie": "JSESSIONID=KEEPALIVE_OPAC_2; Path=/; HttpOnly",
-        },
-      });
-    }
-    if (u.includes("/search/detailnonmodal/ent:$002f$002fSD_ILS$002f0$002fSD_ILS:777001/one")) {
-      marcHadCookie = Boolean(cookieHdr);
-      return new Response(
-        `<div class="displayElementText INITIAL_TITLE_SRCH">Public Book</div>`,
-        {
-          status: 200,
-          headers: {
-            "content-type": "text/html; charset=utf-8",
-            "set-cookie": "JSESSIONID=ANON_CLOBBER; Path=/; HttpOnly",
-          },
-        },
-      );
-    }
-    return new Response("", { status: 404 });
-  };
-
-  try {
-    await loginOpacPatron({ username: "S1411501046", password: "good" });
-    const status = await keepLibrarySessionAlive({ eportalValid: false });
-    assert.equal(accountPings, 1);
-    assert.equal(status.opacValid, true);
-    assert.equal(status.refreshed, true);
-
-    await getLibraryCatalogMarc("777001");
-    assert.equal(marcHadCookie, false);
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
-});

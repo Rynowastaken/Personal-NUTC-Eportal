@@ -11,7 +11,7 @@
     { id: "events", name: "活動報名", subtitle: "活動、報名與投票", icon: "check", accent: "114 173 111", defaultPinned: true, description: "校園活動與投票入口的示範。此處不會送出任何實際報名。" },
     { id: "learning", name: "學習歷程", subtitle: "EP 學習歷程與成果", icon: "route", accent: "242 112 132", defaultPinned: true, description: "展示 EP 學習歷程與成果查詢的入口樣式。所有內容均為樣本。" },
     { id: "tron", name: "TronClass", subtitle: "課程、教材、作業與測驗", icon: "book", accent: "117 189 178", defaultPinned: true, demoHref: "./tronclass.html", description: "互動展示 TronClass 學習中心：待辦、課程章節、練習測驗作答與問 AI 解析。" },
-    { id: "library", name: "圖書館系統", subtitle: "館藏、借閱與研究小間", icon: "book", accent: "218 184 125", defaultPinned: true, demoHref: "./library.html", description: "互動展示圖書館中心：全館館藏、標籤篩選、書目詳情、續借、10F 研究小間月曆與電子資料庫。" },
+    { id: "library", name: "圖書館系統", subtitle: "館藏查詢與電子資源", icon: "book", accent: "218 184 125", defaultPinned: true, demoHref: "./library.html", description: "互動展示圖書館中心：全館館藏、標籤篩選、書目詳情、個人清單與電子資料庫。" },
     { id: "code-judger", name: "Code Judger", subtitle: "程式解題與線上評測", icon: "external", accent: "224 185 128", defaultPinned: false, description: "程式解題與作業評測平台入口的示範預覽。" },
     { id: "learning-outcomes", name: "教學品保", subtitle: "教學評量與學習成效", icon: "check", accent: "114 173 111", defaultPinned: false, description: "教學評量與學習成效入口的示範預覽。" },
     { id: "ucan", name: "UCAN 職能", subtitle: "職能診斷與職涯探索", icon: "route", accent: "108 196 199", defaultPinned: false, description: "職能診斷與職涯探索平台入口的示範預覽。" },

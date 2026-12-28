@@ -15,7 +15,9 @@ or SSO flows while making visual-only changes.
 | `src/profile-busy.js` | The shared 409 reply while the ePortal browser profile is in use |
 | `src/server-update.js` | Git update + Vite rebuild before dashboard-triggered restart |
 | `src/class-schedule.js`, `src/absence-list.js` | AIS scraping and cache |
-| `src/dashboard-preferences.js` | Appearance and shortcut persistence |
+| `src/library-primo.js` | Guest client and parsers for the school's public Primo catalog: search, filters, copies, MARC |
+| `src/library-portal.js` | `/api/library/*` and `/library/open/*` routes, catalog and cover caches, databases, EndNote downloads |
+| `src/dashboard-preferences.js` | Appearance, shortcut and saved-book persistence |
 | `public/index.html` | Dashboard structure, landmarks, accessible dialogs |
 | `public/dashboard.css` | Dashboard-only glass cards, dialogs, buttons (loaded after Tailwind) |
 | `public/app.js` | Dashboard state and event handling |

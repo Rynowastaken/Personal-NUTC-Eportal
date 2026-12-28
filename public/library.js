@@ -72,7 +72,6 @@
     ["JOURNAL", "期刊名"],
     ["ISBN", "ISBN"],
     ["ISSN", "ISSN"],
-    ["BARCODE", "館藏條碼"],
   ];
 
   const DB_FILTERS = [
@@ -166,8 +165,6 @@
 
   const ICONS = {
     ...NutcHub.ICONS,
-    bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
-    credit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10"/><path d="M15 9.5c0-1.1-1.34-2-3-2s-3 .9-3 2 1.34 2 3 2 3 .9 3 2-1.34 2-3 2-3-.9-3-2"/>',
     door: '<path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/>',
     database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
@@ -219,23 +216,6 @@
 
   const CATALOG_VIEW_STORAGE_KEY = "nutc.library.catalogView";
   const CATALOG_PAGE_SIZE_STORAGE_KEY = "nutc.library.catalogPageSize";
-  const ACTIVE_MYLIST_STORAGE_KEY = "nutc.library.activeListId";
-
-  function loadSavedActiveListId() {
-    try {
-      const val = String(localStorage.getItem(ACTIVE_MYLIST_STORAGE_KEY) || "").trim();
-      return /^\d{1,12}$/.test(val) ? val : "";
-    } catch {
-      return "";
-    }
-  }
-
-  function saveActiveListId(val) {
-    try {
-      const clean = String(val || "").trim();
-      if (clean) localStorage.setItem(ACTIVE_MYLIST_STORAGE_KEY, clean);
-    } catch {}
-  }
 
   function loadSavedCatalogView() {
     try {
@@ -269,30 +249,14 @@
     overview: null,
     overviewError: null,
     overviewLoading: false,
-    privacyRevealed: false,
 
-    lists: [],
-    activeListId: loadSavedActiveListId(),
-    activeListName: "",
-    canSaveTemp: false,
-    canCreateList: false,
     favorites: [],
     favoritesLoaded: false,
     favoritesLoading: false,
     favoritesError: "",
-    favoritesErrorObj: null,
     favoritesQuery: "",
     favoriteIds: new Set(),
     favoritePendingIds: new Set(),
-    listCreateOpen: false,
-    listCreateFromTemp: false,
-    listCreateDraft: "",
-    listActionBusy: false,
-    confirmDeleteListId: "",
-    opacLoginBusy: false,
-    opacLoginError: "",
-    opacLoginUserDraft: "",
-    opacLoginPassDraft: "",
 
     catalogQuery: "",
     catalogDraftQ: "",
@@ -312,23 +276,6 @@
     catalogAppending: false,
     catalogAppendError: "",
 
-    loanTab: "checkouts",
-    selectedRenewIds: new Set(),
-    renewBusy: false,
-    renewFeedback: null,
-
-    calYear: new Date().getFullYear(),
-    calMonth: new Date().getMonth() + 1,
-    calData: null,
-    calLoading: false,
-    calError: "",
-    selectedDateKey: "",
-    carrelDraft: {},
-    bookingBusy: false,
-    bookingFeedback: null,
-    confirmCancelId: "",
-    cancelBusyId: "",
-
     dbFilterIdx: 0,
     dbKeyword: "",
     dbDraftKeyword: "",
@@ -337,15 +284,11 @@
     dbError: "",
   };
 
-  const LIBRARY_SNAPSHOT_KEY = "nutc.library.snapshot.v1";
+  const LIBRARY_SNAPSHOT_KEY = "nutc.library.snapshot.v2";
   const LIBRARY_SNAPSHOT_TTL_MS = 30 * 60_000;
-  const MYLISTS_CLIENT_TTL_MS = 3 * 60_000;
-  const BOOK_DETAIL_CLIENT_TTL_MS = 10 * 60_000;
-  const clientMyListsCache = new Map();
-  const myListsPrefetchInFlight = new Set();
+  const BOOK_DETAIL_CLIENT_TTL_MS = 2 * 60_000;
   const clientBookDetailCache = new Map();
   const bookDetailInFlight = new Map();
-  let listPrefetchTimer = null;
   let workspacePreloadStarted = false;
   let snapshotSaveTimer = null;
 
@@ -373,30 +316,15 @@
           pageSize: state.catalogPageSize,
         }).toString();
         const defaultCatalog = getClientCatalogCache(defaultCatalogKey);
-        const myListsById = {};
-        const snapshotNow = Date.now();
-        for (const [id, entry] of clientMyListsCache.entries()) {
-          if (!entry || snapshotNow >= entry.expiresAt) {
-            clientMyListsCache.delete(id);
-            continue;
-          }
-          if (entry.data) myListsById[id] = entry.data;
-        }
-        const now = new Date();
-        const calKey = `${state.calYear}-${state.calMonth}`;
-        const curCalKey = `${now.getFullYear()}-${now.getMonth() + 1}`;
         sessionStorage.setItem(
           LIBRARY_SNAPSHOT_KEY,
           JSON.stringify({
             savedAt: Date.now(),
             overview: state.overview || null,
-            activeListId: state.activeListId,
-            myListsById,
+            favorites: state.favoritesLoaded ? state.favorites : null,
             defaultCatalog: defaultCatalog
               ? { key: defaultCatalogKey, value: defaultCatalog }
               : null,
-            calKey: calKey === curCalKey ? calKey : "",
-            calData: calKey === curCalKey && state.calData ? state.calData : null,
             dbData: state.dbFilterIdx === 0 && !state.dbKeyword && state.dbData ? state.dbData : null,
           }),
         );
@@ -420,30 +348,15 @@
       if (snap.overview && typeof snap.overview === "object") {
         state.overview = snap.overview;
       }
-      if (snap.myListsById && typeof snap.myListsById === "object") {
-        for (const [id, data] of Object.entries(snap.myListsById)) {
-          if (data && typeof data === "object") {
-            clientMyListsCache.set(String(id), {
-              data,
-              fetchedAt: snap.savedAt,
-              expiresAt: snap.savedAt + MYLISTS_CLIENT_TTL_MS,
-            });
-          }
-        }
-        const activeEntry = clientMyListsCache.get(String(state.activeListId || "0"));
-        if (activeEntry?.data) {
-          applyMyListsResponse(activeEntry.data, { prefetchOthers: false, persistSnapshot: false });
-        }
+      if (Array.isArray(snap.favorites)) {
+        syncFavoritesState(snap.favorites);
+        state.favoritesLoaded = true;
       }
       if (snap.defaultCatalog?.key && snap.defaultCatalog?.value) {
         clientCatalogCache.set(snap.defaultCatalog.key, {
           value: snap.defaultCatalog.value,
           expiresAt: snap.savedAt + CATALOG_CLIENT_TTL_MS,
         });
-      }
-      const curCalKey = `${state.calYear}-${state.calMonth}`;
-      if (snap.calKey === curCalKey && snap.calData && typeof snap.calData === "object") {
-        state.calData = snap.calData;
       }
       if (snap.dbData && typeof snap.dbData === "object") {
         state.dbData = snap.dbData;
@@ -478,10 +391,7 @@
 
   function extractBookId(item) {
     if (!item) return "";
-    const direct = String(item.id || "").trim();
-    if (direct) return direct;
-    const match = String(item.detailPath || "").match(/SD_ILS:(\d+)/i);
-    return match ? match[1] : "";
+    return String(item.id || "").trim();
   }
 
   function buildFavoritePayload(item, fallback = {}) {
@@ -505,29 +415,19 @@
   }
 
   function syncFavoritesState(items) {
-    const list = Array.isArray(items) ? items : [];
-    const byId = new Map(state.favorites.map((fav) => [String(fav.id), fav]));
-    state.favorites = list.map((item) => {
-      const prev = byId.get(String(item.id));
-      return prev && item.availableCount == null && prev.availableCount != null
-        ? {
-            ...item,
-            availableCount: prev.availableCount,
-            totalCount: prev.totalCount,
-            holdsCount: prev.holdsCount,
-            holdable: prev.holdable,
-          }
-        : item;
-    });
+    const known = new Map(state.favorites.map((fav) => [String(fav.id), fav.availabilityStatus]));
+    state.favorites = (Array.isArray(items) ? items : []).map((item) => ({
+      ...item,
+      availabilityStatus: item.availabilityStatus ?? known.get(String(item.id)),
+    }));
     state.favoriteIds = new Set(state.favorites.map((item) => String(item.id)));
   }
 
-  function applyFavoriteButtonState(btn, id, targetName) {
+  function applyFavoriteButtonState(btn, id) {
     const isFav = state.favoriteIds.has(id);
-    const busy = state.favoritePendingIds.has(id);
     btn.setAttribute("aria-pressed", String(isFav));
-    btn.disabled = busy;
-    const label = isFav ? `從「${targetName}」移除` : `加入「${targetName}」`;
+    btn.disabled = state.favoritePendingIds.has(id);
+    const label = isFav ? "從清單移除" : "加入清單";
     btn.setAttribute("aria-label", label);
     btn.setAttribute("title", label);
     const txt = btn.querySelector("[data-fav-label]");
@@ -535,253 +435,61 @@
   }
 
   function syncAllFavoriteButtonsInDom() {
-    const targetName = state.activeListName || "清單";
     for (const btn of document.querySelectorAll(".fav-btn[data-fav-book-id]")) {
       const id = btn.getAttribute("data-fav-book-id");
-      if (id) applyFavoriteButtonState(btn, id, targetName);
+      if (id) applyFavoriteButtonState(btn, id);
     }
-  }
-
-  const MAX_CLIENT_MYLISTS_CACHE = 24;
-  function setClientMyListsCache(id, entry) {
-    const key = String(id);
-    if (clientMyListsCache.has(key)) clientMyListsCache.delete(key);
-    const now = Date.now();
-    for (const [k, v] of clientMyListsCache) {
-      if (!v || now >= v.expiresAt) clientMyListsCache.delete(k);
-    }
-    while (clientMyListsCache.size >= MAX_CLIENT_MYLISTS_CACHE) {
-      const oldest = clientMyListsCache.keys().next().value;
-      if (oldest === undefined) break;
-      clientMyListsCache.delete(oldest);
-    }
-    clientMyListsCache.set(key, entry);
-  }
-
-  function scheduleAllListsPrefetch() {
-    if (DEMO || !state.lists.length || state.listActionBusy) return;
-    if (listPrefetchTimer) clearTimeout(listPrefetchTimer);
-    const activeId = String(state.activeListId || "0");
-    const candidates = state.lists
-      .map((l) => String(l?.id || ""))
-      .filter((id) => {
-        if (!id || id === activeId || myListsPrefetchInFlight.has(id)) return false;
-        const cached = clientMyListsCache.get(id);
-        return !cached || Date.now() >= cached.expiresAt;
-      })
-      .slice(0, 6);
-    if (!candidates.length) return;
-
-    listPrefetchTimer = setTimeout(async () => {
-      listPrefetchTimer = null;
-      let updatedAny = false;
-      for (let i = 0; i < candidates.length; i += 2) {
-        const batch = candidates.slice(i, i + 2);
-        await Promise.allSettled(
-          batch.map(async (id) => {
-            myListsPrefetchInFlight.add(id);
-            try {
-              const data = await apiJson(`/api/library/opac/mylists?listId=${encodeURIComponent(id)}`);
-              if (data && typeof data === "object") {
-                setClientMyListsCache(data.activeListId || id, {
-                  data,
-                  fetchedAt: Date.now(),
-                  expiresAt: Date.now() + MYLISTS_CLIENT_TTL_MS,
-                });
-                updatedAny = true;
-              }
-            } catch {
-              // Best-effort prefetch; ignore transient failures.
-            } finally {
-              myListsPrefetchInFlight.delete(id);
-            }
-          }),
-        );
-      }
-      if (updatedAny) scheduleLibrarySnapshotSave();
-    }, 180);
-  }
-
-  function applyMyListsResponse(
-    res,
-    { prefetchOthers = true, persistSnapshot = true } = {},
-  ) {
-    if (!res || typeof res !== "object") return;
-    if (Array.isArray(res.lists)) {
-      state.lists = res.lists;
-    }
-    if (res.activeListId != null) {
-      state.activeListId = String(res.activeListId);
-      saveActiveListId(state.activeListId);
-    }
-    if (res.activeListName != null) {
-      state.activeListName = String(res.activeListName);
-    }
-    state.canSaveTemp = Boolean(res.canSaveTemp);
-    state.canCreateList = Boolean(res.canCreateList);
-    syncFavoritesState(res.items);
-    state.favoritesLoaded = true;
-    state.favoritesError = "";
-    state.favoritesErrorObj = null;
-    setClientMyListsCache(res.activeListId ?? state.activeListId ?? "0", {
-      data: res,
-      fetchedAt: Date.now(),
-      expiresAt: Date.now() + MYLISTS_CLIENT_TTL_MS,
-    });
-    if (persistSnapshot) scheduleLibrarySnapshotSave();
-    if (prefetchOthers) scheduleAllListsPrefetch();
-    syncAllFavoriteButtonsInDom();
   }
 
   function syncFavoriteButtonsInDom(bookId) {
     const id = String(bookId || "").trim();
     if (!id) return;
-    const targetName = state.activeListName || "清單";
     for (const btn of document.querySelectorAll(".fav-btn[data-fav-book-id]")) {
       if (btn.getAttribute("data-fav-book-id") !== id) continue;
-      applyFavoriteButtonState(btn, id, targetName);
+      applyFavoriteButtonState(btn, id);
     }
   }
 
-  const myListsSilentInFlight = new Map();
-
-  async function loadFavorites({
-    listId = state.activeListId,
-    force = false,
-    silent = false,
-  } = {}) {
-    const targetId = String(listId || state.activeListId || "0");
-    if (state.favoritesLoading && !force && !silent) return;
-    if (silent && myListsSilentInFlight.has(targetId)) {
-      return myListsSilentInFlight.get(targetId);
-    }
-
-    const cached = !force ? clientMyListsCache.get(targetId) : null;
-    if (cached && Date.now() < cached.expiresAt && !silent) {
-      applyMyListsResponse(cached.data);
-      if (Date.now() - cached.fetchedAt > 30_000) {
-        void loadFavorites({ listId: targetId, silent: true }).then(() => {
-          if (lastRouteName === "favorites") render();
-        });
+  async function loadFavorites({ silent = false } = {}) {
+    if (state.favoritesLoading) return;
+    state.favoritesLoading = !silent;
+    state.favoritesError = "";
+    try {
+      const res = await apiJson("/api/library/favorites");
+      syncFavoritesState(res.items);
+      state.favoritesLoaded = true;
+      scheduleLibrarySnapshotSave();
+      syncAllFavoriteButtonsInDom();
+    } catch (error) {
+      if (!silent || !state.favoritesLoaded) {
+        state.favoritesError = error?.message || "無法載入清單。";
       }
-      return;
+    } finally {
+      state.favoritesLoading = false;
     }
-
-    if (!silent) {
-      state.favoritesLoading = true;
-      state.favoritesError = "";
-      state.favoritesErrorObj = null;
-    }
-    const task = (async () => {
-      try {
-        const qs = new URLSearchParams();
-        if (listId) qs.set("listId", String(listId));
-        if (force) qs.set("refresh", "1");
-        const queryStr = qs.toString();
-        const res = await apiJson(
-          `/api/library/opac/mylists${queryStr ? `?${queryStr}` : ""}`,
-        );
-        const resolvedId = String(res?.activeListId ?? targetId);
-        setClientMyListsCache(resolvedId, {
-          data: res,
-          fetchedAt: Date.now(),
-          expiresAt: Date.now() + MYLISTS_CLIENT_TTL_MS,
-        });
-        if (!listId || String(state.activeListId || "0") === String(listId) || String(state.activeListId || "0") === resolvedId) {
-          applyMyListsResponse(res);
-        }
-      } catch (error) {
-        if (isLibraryAuthError(error)) {
-          clientMyListsCache.clear();
-          clearLibrarySnapshot();
-          state.favorites = [];
-          state.favoriteIds = new Set();
-          state.favoritesLoaded = false;
-        }
-        if (!silent || !state.favoritesLoaded) {
-          state.favoritesErrorObj = error;
-          state.favoritesError = error?.message || "無法載入 OPAC 我的清單。";
-        }
-      } finally {
-        if (!silent) state.favoritesLoading = false;
-      }
-    })();
-    if (silent) {
-      myListsSilentInFlight.set(targetId, task);
-      task.finally(() => myListsSilentInFlight.delete(targetId));
-    }
-    return task;
   }
 
-  function isLibraryAuthError(error) {
-    return (
-      error?.status === 401 ||
-      error?.code === "LIBRARY_OPAC_LOGIN_REQUIRED" ||
-      error?.code === "EPORTAL_LOGIN_REQUIRED"
-    );
-  }
-
-  async function toggleFavorite(item, fallback = {}, listIdOverride = "") {
+  async function toggleFavorite(item, fallback = {}) {
     const payload = buildFavoritePayload(item, fallback);
     if (!payload.id || !payload.title || state.favoritePendingIds.has(payload.id)) return;
 
-    const targetListId = String(listIdOverride || state.activeListId || "0");
-    if (
-      isLibraryAuthError(state.favoritesErrorObj) ||
-      (!state.favoritesLoaded &&
-        state.overview?.sectionErrors?.opacCode === "LIBRARY_OPAC_LOGIN_REQUIRED")
-    ) {
-      closeModal();
-      navigate(routeUrl("favorites"));
-      return;
-    }
-
     state.favoritePendingIds.add(payload.id);
     state.favoritesError = "";
-    state.favoritesErrorObj = null;
     syncFavoriteButtonsInDom(payload.id);
-
     try {
-      if (!state.favoritesLoaded) {
-        await loadFavorites({ listId: targetListId, force: true });
-        if (!state.favoritesLoaded) {
-          if (isLibraryAuthError(state.favoritesErrorObj)) {
-            closeModal();
-            navigate(routeUrl("favorites"));
-          }
-          return;
-        }
-      }
-
-      const wasFav =
-        targetListId === String(state.activeListId || "0") &&
-        state.favoriteIds.has(payload.id);
-
-      const res = wasFav
-        ? await apiJson(
-            `/api/library/opac/mylists/items/${encodeURIComponent(payload.id)}?listId=${encodeURIComponent(targetListId)}`,
-            { method: "DELETE" },
-          )
-        : await apiJson("/api/library/opac/mylists/items", {
+      const res = state.favoriteIds.has(payload.id)
+        ? await apiJson(`/api/library/favorites/${encodeURIComponent(payload.id)}`, {
+            method: "DELETE",
+          })
+        : await apiJson("/api/library/favorites", {
             method: "POST",
-            body: JSON.stringify({
-              titleId: payload.id,
-              listId: targetListId,
-            }),
+            body: JSON.stringify(payload),
           });
-      clientMyListsCache.clear();
-      applyMyListsResponse(res);
+      syncFavoritesState(res.items);
+      state.favoritesLoaded = true;
+      scheduleLibrarySnapshotSave();
     } catch (error) {
-      state.favoritesErrorObj = error;
-      state.favoritesError = error?.message || "更新 OPAC 清單失敗。";
-      if (isLibraryAuthError(error)) {
-        clientMyListsCache.clear();
-        clearLibrarySnapshot();
-        state.favoritesLoaded = false;
-        closeModal();
-        navigate(routeUrl("favorites"));
-        return;
-      }
+      state.favoritesError = error?.message || "更新清單失敗。";
     } finally {
       state.favoritePendingIds.delete(payload.id);
       syncFavoriteButtonsInDom(payload.id);
@@ -795,8 +503,7 @@
     if (!id) return null;
     const isFav = state.favoriteIds.has(id);
     const busy = state.favoritePendingIds.has(id);
-    const targetName = state.activeListName || "清單";
-    const ariaText = isFav ? `從「${targetName}」移除` : `加入「${targetName}」`;
+    const ariaText = isFav ? "從清單移除" : "加入清單";
     return h(
       "button",
       {
@@ -861,6 +568,7 @@
   }
 
   function setClientCatalogCache(key, value) {
+    if (value?.facetsPending) return;
     if (clientCatalogCache.has(key)) clientCatalogCache.delete(key);
     clientCatalogCache.set(key, {
       value,
@@ -948,49 +656,46 @@
     return `第 ${rangeLabel} / ${formatNumber(totalPages)} 頁`;
   }
 
-  async function hydrateCatalogAvailability(target, reqId) {
-    const itemsList = Array.isArray(target) ? target : target?.items;
-    const shouldCheck = Array.isArray(target)
-      ? itemsList.length > 0
-      : Boolean(target?.availabilityPending);
-    if (!shouldCheck || !Array.isArray(itemsList)) return;
-    const pendingIds = [
-      ...new Set(
-        itemsList
-          .filter((item) => item.availableCount == null && item.id)
-          .map((item) => item.id),
-      ),
-    ];
-    if (!pendingIds.length) {
-      if (!Array.isArray(target) && target) target.availabilityPending = false;
-      return;
-    }
+  /** Current status for saved books; search results already carry theirs. */
+  async function hydrateFavoriteAvailability(items) {
     try {
+      const ids = items.map((item) => item.id);
       const reply = await apiJson(
-        `/api/library/catalog/availability?ids=${encodeURIComponent(pendingIds.join(","))}`,
+        `/api/library/catalog/availability?ids=${encodeURIComponent(ids.join(","))}`,
       );
-      if (reqId !== catalogRequestSeq) return;
-      const availMap = reply?.items || {};
-      const rowsById = new Map();
-      for (const el of mainEl.querySelectorAll(".book-row[data-book-id], .book-card[data-book-id]")) {
-        rowsById.set(el.getAttribute("data-book-id"), el);
-      }
-      for (const item of itemsList) {
-        const hit = availMap[item.id];
+      const found = reply?.items || {};
+      for (const item of state.favorites) {
+        const hit = found[item.id];
         if (!hit) continue;
-        item.availableCount = hit.availableCount;
-        item.totalCount = hit.totalCount;
-        item.holdsCount = hit.holdsCount;
-        item.holdable = hit.holdable;
-        const endEl = rowsById.get(String(item.id))?.querySelector(".book-end");
-        if (endEl) {
-          endEl.replaceChildren(...buildBookEndChildren(item));
+        item.availabilityStatus = hit.availabilityStatus;
+        for (const el of mainEl.querySelectorAll("[data-book-id]")) {
+          if (el.getAttribute("data-book-id") !== String(item.id)) continue;
+          el.querySelector(".book-end")?.replaceChildren(...buildBookEndChildren(item));
         }
       }
-      if (!Array.isArray(target) && target) target.availabilityPending = false;
     } catch {
-      // Availability lookup is best-effort; keep catalog interactive.
+      // Availability lookup is best-effort; keep the list usable.
     }
+  }
+
+  const FACET_POLL_MS = 2_500;
+  const MAX_FACET_POLLS = 6;
+  let refreshCatalogFacetBar = () => {};
+
+  /** The catalog sometimes counts filters after answering; pick them up without redrawing results. */
+  function pollPendingFacets(data, url, reqId, attempt = 1) {
+    setTimeout(async () => {
+      if (reqId !== catalogRequestSeq) return;
+      const res = await apiJson(url).catch(() => null);
+      if (reqId !== catalogRequestSeq) return;
+      if (res?.facetsPending !== false && attempt < MAX_FACET_POLLS) {
+        pollPendingFacets(data, url, reqId, attempt + 1);
+        return;
+      }
+      data.facetsPending = false;
+      data.facets = Array.isArray(res?.facets) ? res.facets : [];
+      refreshCatalogFacetBar();
+    }, FACET_POLL_MS);
   }
 
   async function runCatalogSearch({
@@ -1051,8 +756,8 @@
       }
       state.catalogLoading = false;
       render();
-      if (rawRes?.availabilityPending) {
-        void hydrateCatalogAvailability(initialData.items, reqId);
+      if (initialData.facetsPending) {
+        pollPendingFacets(initialData, `/api/library/catalog/search?${qs}`, reqId);
       }
       scheduleNextPagePrefetch(initialData);
     };
@@ -1082,7 +787,6 @@
   }
 
   let dbRequestSeq = 0;
-  let calRequestSeq = 0;
 
   async function runDatabasesLoad({
     q = state.dbKeyword,
@@ -1125,60 +829,6 @@
       if (reqSeq !== dbRequestSeq) return;
       if (!silent) state.dbLoading = false;
       if (!silent || lastRouteName === "resources") {
-        render();
-      }
-    }
-  }
-
-  async function loadCarrelCalendar({
-    year = state.calYear,
-    month = state.calMonth,
-    force = false,
-    silent = false,
-  } = {}) {
-    if (silent && state.calLoading) return;
-    const reqSeq = silent ? calRequestSeq : ++calRequestSeq;
-    if (!silent) {
-      state.calYear = year;
-      state.calMonth = month;
-      state.calLoading = true;
-      state.calError = "";
-      state.calNote = "";
-      render();
-    }
-    try {
-      const qs = new URLSearchParams({
-        year: String(year),
-        month: String(month),
-        ...(force ? { refresh: "1" } : {}),
-      });
-      const res = await apiJson(`/api/library/rooms/carrel/availability?${qs}`);
-      if (reqSeq !== calRequestSeq) return;
-      if (!silent || (state.calYear === year && state.calMonth === month)) {
-        state.calData = res;
-        state.calError = "";
-        const actualYear = Number(res?.year);
-        const actualMonth = Number(res?.month);
-        if (actualYear && actualMonth) {
-          state.calYear = actualYear;
-          state.calMonth = actualMonth;
-          if (!silent && (actualYear !== year || actualMonth !== month)) {
-            state.calNote = `官方研究小間系統目前僅顯示 ${actualYear} 年 ${actualMonth} 月可預約資料。`;
-          } else {
-            state.calNote = "";
-          }
-        }
-        scheduleLibrarySnapshotSave();
-      }
-    } catch (error) {
-      if (reqSeq !== calRequestSeq) return;
-      if (!silent || !state.calData) {
-        state.calError = error?.message || "無法載入研究小間可預約日期。";
-      }
-    } finally {
-      if (reqSeq !== calRequestSeq) return;
-      if (!silent) state.calLoading = false;
-      if (!silent || lastRouteName === "rooms") {
         render();
       }
     }
@@ -1512,23 +1162,6 @@
     ].filter(([, val]) => Boolean(val));
 
     const subjects = Array.isArray(book.subjects) ? book.subjects.filter(Boolean) : [];
-    const listSelectEl =
-      state.lists.length > 1
-        ? createSelect({
-            id: "bookModalListSelect",
-            small: true,
-            options: state.lists.map((l) => [l.id, l.name]),
-            value: state.activeListId || state.lists[0]?.id || "0",
-            ariaLabel: "目標 OPAC 清單",
-            onChange: (nextListId) => {
-              state.activeListId = nextListId;
-              saveActiveListId(nextListId);
-              void loadFavorites({ listId: nextListId, force: true }).then(() => {
-                syncAllFavoriteButtonsInDom();
-              });
-            },
-          })
-        : null;
     const favBtn = renderFavoriteButton(book, {
       showLabel: true,
       className: "fav-btn fav-btn--modal",
@@ -1549,7 +1182,6 @@
           h(
             "div",
             { class: "book-modal-head-actions" },
-            listSelectEl,
             favBtn,
             h(
               "button",
@@ -1643,7 +1275,7 @@
   function holdingStatusTone(status, availability) {
     const s = String(status || "").trim();
     if (!s) return "muted";
-    if (/到期|借出|外借|遺失|毀損|修補|裝訂|註銷|缺書|賠書|不可外借/.test(s)) {
+    if (/不在架|到期|借出|外借|遺失|毀損|修補|裝訂|註銷|缺書|賠書|不可外借/.test(s)) {
       return "urgent";
     }
     if (/預約|保留|調撥|運送|移送|處理中|編目|驗收/.test(s)) {
@@ -1672,7 +1304,7 @@
           },
           availability.availableCount > 0
             ? `可借 ${availability.availableCount} / ${availability.totalCount}`
-            : `已全數借出 (0 / ${availability.totalCount})`,
+            : `暫無可借 (0 / ${availability.totalCount})`,
         )
       : null;
     const holdsPill =
@@ -1807,26 +1439,6 @@
 
   const clientMarcCache = new Map();
 
-  function extractCatalogTitleId(detail, item) {
-    const candidates = [
-      detail?.titleId,
-      item?.id,
-      detail?.detailPath,
-      item?.detailPath,
-      detail?.officialUrl,
-      item?.officialUrl,
-    ];
-    for (const raw of candidates) {
-      const s = String(raw || "").trim();
-      if (!s) continue;
-      const m =
-        s.match(/SD_ILS[:$a-zA-Z0-9]*?(\d{1,12})(?:\/|$)/i) ||
-        s.match(/^(\d{1,12})$/);
-      if (m?.[1]) return m[1];
-    }
-    return "";
-  }
-
   async function fetchCatalogMarc(titleId) {
     const cleanId = String(titleId || "").trim();
     if (!cleanId) throw new Error("無效的館藏題名識別碼。");
@@ -1839,324 +1451,6 @@
       clientMarcCache.delete(clientMarcCache.keys().next().value);
     }
     return data;
-  }
-
-  function renderBookHoldPanelState(holdPanel, holdBtn, titleId, detail, item) {
-    const closeHoldPanel = () => {
-      holdPanel.hidden = true;
-      holdBtn.setAttribute("aria-expanded", "false");
-    };
-
-    const loadHoldPreview = async () => {
-      holdPanel.hidden = false;
-      holdBtn.setAttribute("aria-expanded", "true");
-      if (isLibraryAuthError(state.favoritesErrorObj)) {
-        renderAuthRequiredNotice(state.favoritesErrorObj);
-        return;
-      }
-      if (
-        !state.favoritesLoaded &&
-        state.overview?.sectionErrors?.opacCode === "LIBRARY_OPAC_LOGIN_REQUIRED"
-      ) {
-        renderAuthRequiredNotice({ code: "LIBRARY_OPAC_LOGIN_REQUIRED" });
-        return;
-      }
-      replaceNodes(
-        holdPanel,
-        h(
-          "div",
-          { class: "book-modal-panel-head" },
-          h("h3", null, "現在預約"),
-        ),
-        h("div", { class: "skel" }),
-        h("div", { class: "skel short" }),
-      );
-      try {
-        const preview = await apiJson(
-          `/api/library/opac/hold/preview?id=${encodeURIComponent(titleId)}`,
-        );
-        if (holdPanel.hidden) return;
-        if (!preview.holdable || !Array.isArray(preview.items) || !preview.items.length) {
-          replaceNodes(
-            holdPanel,
-            h(
-              "div",
-              { class: "book-modal-panel-head" },
-              h("h3", null, "現在預約"),
-              h(
-                "button",
-                { class: "btn small ghost", type: "button", onclick: closeHoldPanel },
-                "收合",
-              ),
-            ),
-            h(
-              "div",
-              { class: "notice danger" },
-              icon("alert"),
-              h("span", null, preview.errorMessage || "此館藏目前無法線上預約。"),
-            ),
-          );
-          return;
-        }
-
-        const holdItem = preview.items[0];
-        const pickupOpts = Array.isArray(holdItem.pickupOptions)
-          ? holdItem.pickupOptions
-          : [];
-        const volumeOpts = Array.isArray(holdItem.volumeOptions)
-          ? holdItem.volumeOptions
-          : [];
-        let selectedPickup =
-          (pickupOpts.find((o) => o.selected) || pickupOpts[0])?.value || "";
-        let selectedVolume =
-          (volumeOpts.find((o) => o.selected) || volumeOpts[0])?.value || "";
-        let submitting = false;
-
-        const feedbackSlot = h("div", null);
-        const submitBtn = h(
-          "button",
-          { class: "btn primary", type: "submit" },
-          icon("check"),
-          "送出預約",
-        );
-
-        const pickupSelect =
-          pickupOpts.length > 0
-            ? createSelect({
-                id: "holdPickupSelect",
-                ariaLabel: "取書館別",
-                small: true,
-                options: pickupOpts.map((o) => ({
-                  value: o.value,
-                  label: o.label || o.value,
-                })),
-                value: selectedPickup,
-                onChange: (val) => {
-                  selectedPickup = val;
-                },
-              })
-            : null;
-
-        const volumeSelect =
-          volumeOpts.length > 0
-            ? createSelect({
-                id: "holdVolumeSelect",
-                ariaLabel: "冊別／索書號",
-                small: true,
-                options: volumeOpts.map((o) => ({
-                  value: o.value,
-                  label: o.label || o.value,
-                })),
-                value: selectedVolume,
-                onChange: (val) => {
-                  selectedVolume = val;
-                },
-              })
-            : null;
-
-        const form = h(
-          "form",
-          {
-            class: "book-modal-hold-form",
-            onsubmit: async (e) => {
-              e.preventDefault();
-              if (submitting) return;
-              submitting = true;
-              submitBtn.disabled = true;
-              replaceNodes(submitBtn, icon("refresh"), "送出中...");
-              replaceNodes(feedbackSlot);
-              try {
-                const res = await apiJson("/api/library/opac/hold", {
-                  method: "POST",
-                  body: JSON.stringify({
-                    titleId,
-                    pickupLibrary: selectedPickup,
-                    volume: selectedVolume,
-                  }),
-                });
-                replaceNodes(
-                  holdPanel,
-                  h(
-                    "div",
-                    { class: "book-modal-panel-head" },
-                    h("h3", null, "現在預約"),
-                    h(
-                      "button",
-                      { class: "btn small ghost", type: "button", onclick: closeHoldPanel },
-                      "收合",
-                    ),
-                  ),
-                  h(
-                    "div",
-                    { class: "notice success" },
-                    icon("check"),
-                    h("span", null, res?.message || "已送出預約申請。"),
-                  ),
-                );
-                void loadOverview({ force: true }).catch(() => {});
-              } catch (err) {
-                if (isLibraryAuthError(err)) {
-                  renderAuthRequiredNotice(err);
-                  return;
-                }
-                replaceNodes(
-                  feedbackSlot,
-                  h(
-                    "div",
-                    { class: "notice danger" },
-                    icon("alert"),
-                    h("span", null, err?.message || "送出預約失敗，請稍後再試。"),
-                  ),
-                );
-              } finally {
-                submitting = false;
-                submitBtn.disabled = false;
-                replaceNodes(submitBtn, icon("check"), "送出預約");
-              }
-            },
-          },
-          h(
-            "div",
-            { class: "book-modal-hold-fields" },
-            pickupSelect
-              ? h(
-                  "div",
-                  { class: "book-modal-field" },
-                  h("span", { class: "book-modal-field-label" }, "取書館別"),
-                  pickupSelect,
-                )
-              : null,
-            volumeSelect
-              ? h(
-                  "div",
-                  { class: "book-modal-field" },
-                  h("span", { class: "book-modal-field-label" }, "冊別 / 索書號"),
-                  volumeSelect,
-                )
-              : null,
-          ),
-          feedbackSlot,
-          h(
-            "div",
-            { class: "book-modal-hold-actions" },
-            h(
-              "button",
-              { class: "btn small", type: "button", onclick: closeHoldPanel },
-              "取消",
-            ),
-            submitBtn,
-          ),
-        );
-
-        replaceNodes(
-          holdPanel,
-          h(
-            "div",
-            { class: "book-modal-panel-head" },
-            h("h3", null, "現在預約"),
-          ),
-          form,
-        );
-      } catch (err) {
-        if (isLibraryAuthError(err)) {
-          renderAuthRequiredNotice(err);
-          return;
-        }
-        replaceNodes(
-          holdPanel,
-          h(
-            "div",
-            { class: "book-modal-panel-head" },
-            h("h3", null, "現在預約"),
-            h(
-              "button",
-              { class: "btn small ghost", type: "button", onclick: closeHoldPanel },
-              "收合",
-            ),
-          ),
-          h(
-            "div",
-            { class: "notice danger" },
-            icon("alert"),
-            h("span", null, err?.message || "無法取得預約選項。"),
-          ),
-        );
-      }
-    };
-
-    function renderAuthRequiredNotice(err) {
-      const needPortal = err?.code === "EPORTAL_LOGIN_REQUIRED";
-      replaceNodes(
-        holdPanel,
-        h(
-          "div",
-          { class: "book-modal-panel-head" },
-          h("h3", null, "現在預約"),
-          h(
-            "button",
-            { class: "btn small ghost", type: "button", onclick: closeHoldPanel },
-            "收合",
-          ),
-        ),
-        h(
-          "div",
-          { class: "notice" },
-          icon("lock"),
-          h(
-            "span",
-            null,
-            needPortal
-              ? "Server ePortal 登入工作階段已逾期，請重新登入後再進行預約。"
-              : "需先登入館藏查詢系統 (OPAC) 才能進行預約。",
-          ),
-        ),
-        h(
-          "div",
-          { class: "book-modal-hold-actions" },
-          h(
-            "a",
-            {
-              class: "btn small",
-              href: detail.officialUrl || item.officialUrl,
-              target: "_blank",
-              rel: "noopener",
-            },
-            icon("external"),
-            "在官方館藏預約",
-          ),
-          needPortal
-            ? h(
-                "a",
-                {
-                  class: "btn small primary",
-                  href: `/server-login/?force=1&next=${encodeURIComponent(location.pathname + location.search)}`,
-                },
-                "登入 Server ePortal",
-              )
-            : h(
-                "button",
-                {
-                  class: "btn small primary",
-                  type: "button",
-                  onclick: () => {
-                    closeModal();
-                    navigate(routeUrl("favorites"));
-                  },
-                },
-                "前往登入 OPAC",
-              ),
-        ),
-      );
-    }
-
-    holdBtn.addEventListener("click", () => {
-      if (!holdPanel.hidden) {
-        closeHoldPanel();
-        return;
-      }
-      void loadHoldPreview();
-      holdPanel.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-    });
   }
 
   function renderBookMarcPanelState(marcPanel, marcBtn, titleId) {
@@ -2184,8 +1478,6 @@
         const data = await fetchCatalogMarc(titleId);
         if (marcPanel.hidden) return;
         const entries = Array.isArray(data?.entries) ? data.entries : [];
-        const sourceLabel =
-          data?.source === "symws" ? "SYMWS" : "館藏欄位";
         const copyBtn = h(
           "button",
           {
@@ -2255,7 +1547,7 @@
               "div",
               { class: "book-modal-section-meta" },
               h("h3", null, "MARC 21"),
-              h("span", { class: "book-modal-source" }, sourceLabel),
+              h("span", { class: "book-modal-source" }, "館藏系統"),
             ),
             h(
               "div",
@@ -2330,32 +1622,13 @@
       .split(/\n{2,}/)
       .map((p) => p.trim())
       .filter(Boolean);
-    const titleId = extractCatalogTitleId(detail, item);
+    const titleId = extractBookId(detail) || extractBookId(item);
 
-    const holdPanel = h("div", {
-      id: "bookModalHoldPanel",
-      class: "book-modal-inline-panel",
-      hidden: true,
-    });
     const marcPanel = h("div", {
       id: "bookModalMarcPanel",
       class: "book-modal-inline-panel",
       hidden: true,
     });
-    const holdBtn = titleId
-      ? h(
-          "button",
-          {
-            id: "bookModalHoldBtn",
-            class: "btn primary",
-            type: "button",
-            "aria-expanded": "false",
-            "aria-controls": "bookModalHoldPanel",
-          },
-          icon("bookmark"),
-          "現在預約",
-        )
-      : null;
     const marcBtn = titleId
       ? h(
           "button",
@@ -2371,9 +1644,6 @@
         )
       : null;
 
-    if (titleId && holdBtn) {
-      renderBookHoldPanelState(holdPanel, holdBtn, titleId, detail, item);
-    }
     if (titleId && marcBtn) {
       renderBookMarcPanelState(marcPanel, marcBtn, titleId);
     }
@@ -2405,8 +1675,9 @@
             ),
           )
         : null,
-      buildBookHoldingsSection(holdings, detail.availability),
-      holdPanel,
+      holdings.length || detail.availabilityStatus !== "online"
+        ? buildBookHoldingsSection(holdings, detail.availability)
+        : null,
       marcPanel,
       h(
         "div",
@@ -2414,35 +1685,25 @@
         h(
           "div",
           { class: "book-modal-actions-group" },
-          holdBtn,
           marcBtn,
         ),
         h(
           "div",
           { class: "book-modal-actions-group" },
-          detail.electronicUrl
-            ? h(
-                "a",
-                {
-                  class: `btn${holdBtn ? "" : " primary"}`,
-                  href: detail.electronicUrl,
-                  target: "_blank",
-                  rel: "noopener",
-                },
-                icon("external"),
-                "開啟電子資源",
-              )
-            : null,
           h(
             "a",
             {
-              class: `btn${!holdBtn && !detail.electronicUrl ? " primary" : ""}`,
+              class: "btn primary",
               href: detail.officialUrl || item.officialUrl,
               target: "_blank",
               rel: "noopener",
             },
             icon("external"),
-            "在館藏系統開啟",
+            detail.availabilityStatus === "online"
+              ? "到館藏系統線上閱讀"
+              : holdings.length
+                ? "到館藏系統預約"
+                : "在館藏系統開啟",
           ),
           h(
             "button",
@@ -2508,27 +1769,48 @@
         if (modalEl.hidden || reqSeq !== bookModalSeq) return;
         const body = dialog.querySelector(".dialog-body");
         if (!body) return;
+        // Saved from the retired catalog: the book has a different record now.
+        const retired = !RECORD_ID.test(item.id);
+        const query = item.isbn || item.title;
         body.replaceChildren(
           h(
             "div",
-            { class: "notice danger" },
+            { class: retired ? "notice" : "notice danger" },
             icon("alert"),
-            h("span", null, err?.message || "無法取得館藏詳細資料。"),
+            h(
+              "span",
+              null,
+              retired
+                ? "這本書是從舊館藏系統收藏的，請在新系統重新搜尋後再加入清單。"
+                : err?.message || "無法取得館藏詳細資料。",
+            ),
           ),
           h(
             "div",
             { class: "actions" },
-            h(
-              "a",
-              {
-                class: "btn",
-                href: item.officialUrl,
-                target: "_blank",
-                rel: "noopener",
-              },
-              icon("external"),
-              "在館藏系統開啟",
-            ),
+            retired && query
+              ? h(
+                  "button",
+                  {
+                    class: "btn primary",
+                    type: "button",
+                    onclick: () => {
+                      closeModal();
+                      navigate(`/library/catalog?q=${encodeURIComponent(query)}`);
+                    },
+                  },
+                  icon("search"),
+                  "在新系統搜尋",
+                )
+              : null,
+            !retired && item.officialUrl
+              ? h(
+                  "a",
+                  { class: "btn", href: item.officialUrl, target: "_blank", rel: "noopener" },
+                  icon("external"),
+                  "在館藏系統開啟",
+                )
+              : null,
             h(
               "button",
               { class: "btn", type: "button", onclick: closeModal },
@@ -2551,10 +1833,8 @@
         page: 1,
         pageSize: state.catalogPageSize,
       });
-    } else if (routeKey === "favorites" && !state.favoritesLoaded && !state.favoritesLoading) {
-      void loadFavorites({ listId: state.activeListId, silent: true });
-    } else if (routeKey === "rooms" && !state.calData && !state.calLoading) {
-      void loadCarrelCalendar({ silent: true });
+    } else if (routeKey === "favorites" && !state.favoritesLoaded) {
+      void loadFavorites({ silent: true });
     } else if (routeKey === "resources" && !state.dbData && !state.dbLoading) {
       void runDatabasesLoad({ silent: true });
     }
@@ -2565,7 +1845,6 @@
     workspacePreloadStarted = true;
     const run = () => {
       prefetchRouteData("catalog");
-      prefetchRouteData("rooms");
       prefetchRouteData("resources");
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -2604,7 +1883,9 @@
           onclick: async () => {
             menuPanel.hidden = true;
             menuBtn.setAttribute("aria-expanded", "false");
-            await loadOverview({ force: true });
+            clientCatalogCache.clear();
+            clientBookDetailCache.clear();
+            await Promise.all([loadFavorites(), loadOverview({ force: true })]);
             render();
           },
         },
@@ -2667,134 +1948,6 @@
     );
   }
 
-  function renderOpacLoginCard({
-    heading = "登入館藏查詢系統 (OPAC)",
-    noticeText = "學校圖書館對校外伺服器停用自動登入，且已停用舊版 4 碼預設密碼。如尚未更新密碼，請先至官方館藏點選「忘記密碼」重設複雜度密碼後，再於此輸入身分證字號與密碼。",
-    onSuccess = null,
-  } = {}) {
-    return h(
-      "div",
-      { class: "opac-login-card" },
-      h(
-        "div",
-        { class: "opac-login-head" },
-        icon("lock"),
-        h("h1", null, heading),
-        h("p", null, noticeText),
-      ),
-      state.opacLoginError
-        ? h(
-            "div",
-            { class: "notice danger", role: "alert" },
-            icon("alert"),
-            h("span", null, state.opacLoginError),
-          )
-        : null,
-      h(
-        "form",
-        {
-          id: "opacLoginForm",
-          class: "opac-login-form",
-          onsubmit: async (e) => {
-            e.preventDefault();
-            if (state.opacLoginBusy) return;
-            const username = state.opacLoginUserDraft.trim();
-            const password = state.opacLoginPassDraft;
-            if (!username || !password) {
-              state.opacLoginError = "請輸入館藏查詢帳號與密碼。";
-              render();
-              return;
-            }
-            state.opacLoginBusy = true;
-            state.opacLoginError = "";
-            render();
-            try {
-              await apiJson("/api/library/opac/login", {
-                method: "POST",
-                body: JSON.stringify({ username, password }),
-              });
-              state.opacLoginPassDraft = "";
-              state.favoritesError = "";
-              state.favoritesErrorObj = null;
-              if (typeof onSuccess === "function") {
-                await onSuccess();
-              } else {
-                await Promise.all([
-                  loadFavorites({ force: true }),
-                  loadOverview({ force: true }),
-                ]);
-              }
-            } catch (err) {
-              state.opacLoginError =
-                err?.message || "館藏查詢系統登入失敗，請再試一次。";
-            } finally {
-              state.opacLoginBusy = false;
-              render();
-            }
-          },
-        },
-        h(
-          "div",
-          { class: "field" },
-          h("label", { for: "opacLoginUser" }, "借閱證號碼（身分證字號）"),
-          h("input", {
-            id: "opacLoginUser",
-            class: "input",
-            type: "text",
-            autocomplete: "username",
-            placeholder: "身分證字號",
-            value: state.opacLoginUserDraft,
-            disabled: state.opacLoginBusy,
-            oninput: (e) => {
-              state.opacLoginUserDraft = e.target.value;
-            },
-          }),
-        ),
-        h(
-          "div",
-          { class: "field" },
-          h("label", { for: "opacLoginPass" }, "密碼"),
-          h("input", {
-            id: "opacLoginPass",
-            class: "input",
-            type: "password",
-            autocomplete: "current-password",
-            placeholder: "OPAC 個人密碼（若仍為舊 4 碼需先重設）",
-            value: state.opacLoginPassDraft,
-            disabled: state.opacLoginBusy,
-            oninput: (e) => {
-              state.opacLoginPassDraft = e.target.value;
-            },
-          }),
-        ),
-        h(
-          "div",
-          { class: "actions" },
-          h(
-            "button",
-            {
-              class: "btn primary",
-              type: "submit",
-              disabled: state.opacLoginBusy,
-            },
-            state.opacLoginBusy ? "登入中…" : "登入館藏系統",
-          ),
-          h(
-            "a",
-            {
-              class: "btn",
-              href: "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC",
-              target: "_blank",
-              rel: "noopener",
-            },
-            icon("external"),
-            "在官方館藏登入",
-          ),
-        ),
-      ),
-    );
-  }
-
   let busyRetryTimer = null;
   let busyRetryCount = 0;
   const MAX_BUSY_AUTO_RETRIES = 6;
@@ -2809,22 +1962,13 @@
   window.addEventListener("pagehide", clearBusyRetryTimer);
 
   async function retryLibraryAfterBusy() {
-    if (state.favoritesErrorObj) {
-      state.favoritesErrorObj = null;
-      await loadFavorites({ listId: state.activeListId, force: true });
-    } else {
-      await loadOverview({ force: true });
-    }
-    if (!state.overviewError && !state.favoritesErrorObj) {
-      busyRetryCount = 0;
-    }
+    await loadOverview({ force: true });
+    if (!state.overviewError) busyRetryCount = 0;
     render();
   }
 
-  function renderAuthOrFatalError(error) {
-    if (error?.code === "LIBRARY_OPAC_LOGIN_REQUIRED") {
-      return renderOpacLoginCard();
-    }
+  /** EndNote downloads are the only part of this page that needs the Server ePortal login. */
+  function renderDownloadsError(error) {
     const loginRequired =
       error?.status === 401 || error?.code === "EPORTAL_LOGIN_REQUIRED";
     const busy =
@@ -2843,95 +1987,86 @@
       }, delayMs);
     }
 
-    const title = loginRequired
-      ? "需要登入 Server ePortal"
-      : bridgeActive
-        ? "需要完成 ePortal 登入"
-        : busy
-          ? "Server ePortal 正在忙碌"
-          : "圖書館資料暫時無法讀取";
-
     const message = loginRequired
-      ? "Server ePortal 的登入工作階段已逾期，請重新登入後再回到圖書館。"
+      ? "下載 EndNote 需要 Server ePortal 登入，目前的登入已逾期。"
       : bridgeActive
-        ? "目前有正在進行的 Server ePortal 登入工作階段，請前往繼續登入。"
+        ? "目前有正在進行的 Server ePortal 登入，請先完成登入。"
         : busy
           ? "Server ePortal 正在忙碌，請稍候自動重試。"
-          : error?.message || "連線圖書館系統時發生錯誤。";
+          : error?.message || "無法載入軟體下載清單。";
+
+    let action;
+    if (loginRequired) {
+      action = h(
+        "a",
+        { class: "btn small primary", href: "/server-login/?force=1&next=%2Flibrary" },
+        "登入 Server ePortal",
+      );
+    } else if (bridgeActive) {
+      action = h(
+        "a",
+        { class: "btn small primary", href: "/server-login/?next=%2Flibrary" },
+        "繼續登入 ePortal",
+      );
+    } else {
+      action = h(
+        "button",
+        {
+          class: "btn small",
+          type: "button",
+          onclick: async () => {
+            clearBusyRetryTimer();
+            busyRetryCount = 0;
+            await retryLibraryAfterBusy();
+          },
+        },
+        icon("refresh"),
+        busy ? "立即重試" : "重試",
+      );
+    }
 
     return h(
       "div",
-      { class: "error" },
+      { class: `notice${loginRequired || bridgeActive ? "" : " danger"}`, style: "align-items:center" },
       icon(loginRequired || bridgeActive ? "lock" : "alert"),
-      h("h1", null, title),
-      h("p", null, message),
-      h(
-        "div",
-        { class: "actions" },
-        loginRequired
-          ? h(
-              "a",
-              {
-                class: "btn primary",
-                href: "/server-login/?force=1&next=%2Flibrary",
-              },
-              "登入 Server ePortal",
-            )
-          : bridgeActive
-            ? h(
-                "a",
-                {
-                  class: "btn primary",
-                  href: "/server-login/?next=%2Flibrary",
-                },
-                "繼續登入 ePortal",
-              )
-            : h(
-                "button",
-                {
-                  class: "btn primary",
-                  type: "button",
-                  onclick: async () => {
-                    clearBusyRetryTimer();
-                    busyRetryCount = 0;
-                    await retryLibraryAfterBusy();
-                  },
-                },
-                icon("refresh"),
-                busy ? "立即重試" : "重試",
-              ),
-        h(
-          "a",
-          { class: "btn", href: "/go/library", target: "_blank", rel: "noopener" },
-          icon("external"),
-          "在官方圖書館開啟",
-        ),
-      ),
+      h("span", { style: "flex:1" }, message),
+      action,
     );
   }
 
   // ---------------------------------------------------------------------------
   // Book Row helper
 
+  const AVAILABILITY_CHIPS = {
+    available: ["done", "在架上"],
+    unavailable: ["urgent", "暫無可借"],
+    online: ["accent", "線上閱讀"],
+  };
+
   function buildBookEndChildren(item) {
-    const availBadge =
-      item.availableCount == null
-        ? null
-        : h(
-            "span",
-            {
-              class: `chip num ${
-                item.availableCount > 0 ? "done" : "urgent"
-              }`,
-            },
-            `可借 ${item.availableCount} / ${item.totalCount ?? item.availableCount}`,
-          );
-    return [
-      availBadge,
-      item.holdsCount > 0
-        ? h("span", { class: "meta num" }, `預約 ${item.holdsCount}`)
-        : null,
-    ].filter(Boolean);
+    const chip = AVAILABILITY_CHIPS[item.availabilityStatus];
+    return chip ? [h("span", { class: `chip ${chip[0]}` }, chip[1])] : [];
+  }
+
+  function renderServiceGrid(services) {
+    return h(
+      "div",
+      { class: "service-grid" },
+      services.map(([key, title, sub, ic]) =>
+        h(
+          "a",
+          {
+            class: "service",
+            href: `${BASE}/open/${key}`,
+            target: "_blank",
+            rel: "noopener",
+          },
+          h("div", { class: "service-icon" }, icon(ic)),
+          h("div", { class: "service-title" }, title),
+          h("div", { class: "service-foot" }, icon("external"), sub),
+        ),
+      ),
+    );
   }
 
   function renderBookCoverPlaceholder(item, fallbackClass = "") {
@@ -3072,21 +2207,6 @@
   // View: Overview (/library)
 
   function renderHomeView() {
-    if (state.overviewError && !state.overview) {
-      return renderAuthOrFatalError(state.overviewError);
-    }
-
-    const data = state.overview;
-    const summary = data?.summary || {
-      checkoutsCount: "—",
-      holdsCount: "—",
-      finesTotal: "—",
-      activeCarrelsCount: "—",
-    };
-    const checkouts = data?.account?.checkouts || [];
-    const holds = data?.account?.holds || [];
-    const carrels = data?.carrels?.reservations || [];
-
     const quickInput = h("input", {
       id: "homeCatalogInput",
       class: "input",
@@ -3180,7 +2300,7 @@
             type: "button",
             onclick: () => navigate(`${BASE}/rooms`),
           },
-          "預約研究小間",
+          "空間預約",
         ),
         h(
           "button",
@@ -3199,189 +2319,22 @@
             onclick: () => navigate(routeUrl("favorites")),
           },
           state.favorites.length
-            ? `${state.activeListName || "我的清單"} (${state.favorites.length})`
+            ? `我的清單 (${state.favorites.length})`
             : "我的清單",
         ),
       ),
-    );
-
-    const kpiGrid = h(
-      "div",
-      { class: "stat-grid" },
-      h(
-        "a",
-        { class: "stat", href: routeUrl("loans", "?tab=checkouts") },
-        h("div", { class: "stat-top" }, h("span", null, "借閱中"), icon("book")),
-        h("div", { class: "stat-value" }, String(summary.checkoutsCount)),
-        h(
-          "div",
-          { class: "stat-sub" },
-          checkouts[0] ? `最近到期 ${checkouts[0].dueDate || "—"}` : "目前無外借",
-        ),
-      ),
-      h(
-        "a",
-        { class: "stat", href: routeUrl("loans", "?tab=holds") },
-        h("div", { class: "stat-top" }, h("span", null, "預約中"), icon("bookmark")),
-        h("div", { class: "stat-value" }, String(summary.holdsCount)),
-        h(
-          "div",
-          { class: "stat-sub" },
-          holds[0] ? holds[0].status || holds[0].title : "目前無預約",
-        ),
-      ),
-      h(
-        "a",
-        { class: "stat", href: routeUrl("loans", "?tab=fines") },
-        h("div", { class: "stat-top" }, h("span", null, "應付罰款"), icon("credit")),
-        h("div", { class: "stat-value" }, String(summary.finesTotal)),
-        h("div", { class: "stat-sub" }, data?.status ? `帳戶狀態：${data.status}` : "館藏帳戶"),
-      ),
-      h(
-        "a",
-        { class: "stat", href: routeUrl("rooms") },
-        h("div", { class: "stat-top" }, h("span", null, "研究小間"), icon("door")),
-        h("div", { class: "stat-value" }, String(summary.activeCarrelsCount)),
-        h(
-          "div",
-          { class: "stat-sub" },
-          carrels[0] ? `${carrels[0].room} · ${carrels[0].dateRange}` : "目前無有效預約",
-        ),
-      ),
-    );
-
-    const loansSection = h(
-      "section",
-      { class: "section" },
-      h(
-        "div",
-        { class: "section-head" },
-        h("h2", null, "目前借閱"),
-        h("a", { class: "meta", href: routeUrl("loans") }, "查看全部"),
-      ),
-      data?.sectionErrors?.opac
-        ? h(
-            "div",
-            {
-              class:
-                data?.sectionErrors?.opacCode === "LIBRARY_OPAC_LOGIN_REQUIRED"
-                  ? "notice"
-                  : "notice danger",
-            },
-            icon(
-              data?.sectionErrors?.opacCode === "LIBRARY_OPAC_LOGIN_REQUIRED"
-                ? "lock"
-                : "alert",
-            ),
-            h("span", { style: "flex:1" }, data.sectionErrors.opac),
-            data?.sectionErrors?.opacCode === "LIBRARY_OPAC_LOGIN_REQUIRED"
-              ? h(
-                  "a",
-                  { class: "btn small primary", href: routeUrl("loans") },
-                  "前往館藏登入",
-                )
-              : null,
-          )
-        : h(
-            "div",
-            { class: "list" },
-            checkouts.length
-              ? checkouts.slice(0, 4).map((loan) =>
-                  h(
-                    "a",
-                    { class: "row", href: routeUrl("loans") },
-                    h("div", { class: "row-icon accent" }, icon("book")),
-                    h(
-                      "div",
-                      { style: "min-width:0" },
-                      h("div", { class: "row-title" }, loan.title),
-                      h("div", { class: "row-sub num" }, [loan.callNumber, loan.renewals].filter(Boolean).join(" · ")),
-                    ),
-                    h(
-                      "div",
-                      { class: "row-end" },
-                      h("span", { class: "chip accent num" }, loan.dueDate || "借閱中"),
-                    ),
-                  ),
-                )
-              : h(
-                  "div",
-                  { class: "empty" },
-                  icon("book"),
-                  h("strong", null, "目前無外借圖書"),
-                ),
-          ),
-    );
-
-    const roomsSection = h(
-      "section",
-      { class: "section" },
-      h(
-        "div",
-        { class: "section-head" },
-        h("h2", null, "研究小間預約"),
-        h("a", { class: "meta", href: routeUrl("rooms") }, "預約或查詢"),
-      ),
-      data?.sectionErrors?.carrels
-        ? h(
-            "div",
-            { class: "notice danger" },
-            icon("alert"),
-            h("span", null, data.sectionErrors.carrels),
-          )
-        : h(
-            "div",
-            { class: "list" },
-            carrels.length
-              ? carrels.slice(0, 4).map((res) =>
-                  h(
-                    "a",
-                    { class: "row", href: routeUrl("rooms") },
-                    h("div", { class: "row-icon done" }, icon("door")),
-                    h(
-                      "div",
-                      { style: "min-width:0" },
-                      h("div", { class: "row-title" }, res.room),
-                      h("div", { class: "row-sub num" }, [res.dateRange, res.timePeriod].filter(Boolean).join(" · ")),
-                    ),
-                    h("div", { class: "row-end" }, res.status ? h("span", { class: "chip done" }, res.status) : null),
-                  ),
-                )
-              : h(
-                  "div",
-                  { class: "empty" },
-                  icon("door"),
-                  h("strong", null, "目前無研究小間預約"),
-                ),
-          ),
     );
 
     const quickRow = h(
       "section",
       { class: "section" },
       h("div", { class: "section-head" }, h("h2", null, "常用服務")),
-      h(
-        "div",
-        { class: "service-grid" },
-        [
-          ["opac", "官方館藏查詢", "SirsiDynix Enterprise", "book"],
-          ["ejournals", "電子期刊資源", "期刊文獻檢索", "database"],
-          ["summon", "電子資源探索", "Summon 整合檢索", "compass"],
-        ].map(([key, title, sub, ic]) =>
-          h(
-            "a",
-            {
-              class: "service",
-              href: `${BASE}/open/${key}`,
-              target: "_blank",
-              rel: "noopener",
-            },
-            h("div", { class: "service-icon" }, icon(ic)),
-            h("div", { class: "service-title" }, title),
-            h("div", { class: "service-foot" }, icon("external"), sub),
-          ),
-        ),
-      ),
+      renderServiceGrid([
+        ["account", "借閱、續借與預約", "Microsoft 365 登入", "book"],
+        ["rooms", "空間預約", "Microsoft 365 登入", "door"],
+        ["ejournals", "電子期刊", "期刊文獻檢索", "database"],
+        ["catalog", "官方館藏系統", "Ex Libris Primo", "compass"],
+      ]),
     );
 
     const favoritesSection = state.favorites.length
@@ -3394,7 +2347,7 @@
             h(
               "h2",
               null,
-              state.activeListName || "我的清單",
+              "我的清單",
               h("span", { class: "count" }, `(${state.favorites.length})`),
             ),
             h("a", { class: "meta", href: routeUrl("favorites") }, "查看全部"),
@@ -3410,108 +2363,17 @@
     return h(
       "div",
       null,
-      state.overviewLoading ? h("div", { class: "loading" }) : null,
-      h(
-        "div",
-        { class: "hero" },
-        h("h1", null, "圖書館 ", icon("spark", "claude-spark")),
-        h(
-          "div",
-          { class: "hero-side" },
-          h(
-            "div",
-            { class: "hero-status" },
-            data?.fetchedAt
-              ? `更新於 ${new Date(data.fetchedAt).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}`
-              : "",
-          ),
-        ),
-      ),
-      kpiGrid,
+      h("div", { class: "hero" }, h("h1", null, "圖書館 ", icon("spark", "claude-spark"))),
       quickForm,
-      h("div", { class: "home-grid" }, loansSection, roomsSection),
       favoritesSection,
       quickRow,
     );
   }
 
   // ---------------------------------------------------------------------------
-  // View: OPAC My Lists (/library/favorites)
-
-  async function submitCreateOrSaveOpacList(e) {
-    e?.preventDefault?.();
-    const name = state.listCreateDraft.trim();
-    if (!name || state.listActionBusy) return;
-    state.listActionBusy = true;
-    state.favoritesError = "";
-    render();
-    try {
-      const res = await apiJson("/api/library/opac/mylists/lists", {
-        method: "POST",
-        body: JSON.stringify({
-          name,
-          fromTemp: Boolean(state.listCreateFromTemp),
-        }),
-      });
-      state.listCreateOpen = false;
-      state.listCreateDraft = "";
-      state.listCreateFromTemp = false;
-      clientMyListsCache.clear();
-      applyMyListsResponse(res);
-    } catch (error) {
-      state.favoritesErrorObj = error;
-      state.favoritesError = error?.message || "建立 OPAC 清單失敗。";
-    } finally {
-      state.listActionBusy = false;
-      render();
-    }
-  }
-
-  async function submitDeleteOpacList(listId) {
-    if (!listId || listId === "0" || state.listActionBusy) return;
-    state.listActionBusy = true;
-    state.favoritesError = "";
-    render();
-    try {
-      const res = await apiJson(
-        `/api/library/opac/mylists/lists/${encodeURIComponent(listId)}`,
-        { method: "DELETE" },
-      );
-      state.confirmDeleteListId = "";
-      clientMyListsCache.clear();
-      applyMyListsResponse(res);
-    } catch (error) {
-      state.favoritesErrorObj = error;
-      state.favoritesError = error?.message || "刪除 OPAC 清單失敗。";
-    } finally {
-      state.listActionBusy = false;
-      render();
-    }
-  }
+  // View: saved books, kept on this server (/library/favorites)
 
   function renderFavoritesView() {
-    if (
-      state.favoritesErrorObj &&
-      (state.favoritesErrorObj.status === 401 ||
-        state.favoritesErrorObj.code === "LIBRARY_OPAC_LOGIN_REQUIRED" ||
-        state.favoritesErrorObj.code === "EPORTAL_LOGIN_REQUIRED")
-    ) {
-      if (state.favoritesErrorObj.code === "LIBRARY_OPAC_LOGIN_REQUIRED") {
-        return renderOpacLoginCard({
-          heading: "登入館藏查詢系統 (OPAC)",
-          noticeText:
-            "學校圖書館對校外伺服器停用自動登入，且已停用舊版 4 碼預設密碼。請先至官方館藏重設符合複雜度的新密碼，再於此輸入身分證字號與密碼以存取我的清單。",
-          onSuccess: async () => {
-            await Promise.all([
-              loadFavorites({ force: true }),
-              loadOverview({ force: true }),
-            ]);
-          },
-        });
-      }
-      return renderAuthOrFatalError(state.favoritesErrorObj);
-    }
-
     const allItems = state.favorites;
     const getFilteredFavorites = () => {
       const q = state.favoritesQuery.trim().toLowerCase();
@@ -3525,11 +2387,6 @@
           )
         : allItems;
     };
-
-    const activeList =
-      state.lists.find((l) => l.id === state.activeListId) ||
-      state.lists.find((l) => l.active) ||
-      null;
 
     const filterResultsHost = h("div", { id: "favoritesResultsHost" });
     let filterClearBtn = null;
@@ -3547,7 +2404,7 @@
             {
               class: "btn small",
               type: "button",
-              onclick: () => void loadFavorites({ listId: state.activeListId, force: true }).then(() => render()),
+              onclick: () => void loadFavorites().then(() => render()),
             },
             icon("refresh"),
             "重試",
@@ -3565,7 +2422,7 @@
       if (matched.length) {
         return h(
           "div",
-          { class: "mylist-results", role: "tabpanel" },
+          { class: "mylist-results" },
           state.catalogView === "grid"
             ? h(
                 "div",
@@ -3581,12 +2438,12 @@
       }
       return h(
         "div",
-        { class: "favorites-empty", role: "tabpanel" },
+        { class: "favorites-empty" },
         h("div", { class: "favorites-empty-mark" }, icon(allItems.length ? "search" : "heart")),
         h(
           "div",
           { class: "favorites-empty-title" },
-          allItems.length ? "找不到符合篩選的館藏" : "此清單目前沒有館藏",
+          allItems.length ? "找不到符合篩選的館藏" : "清單目前沒有館藏",
         ),
         allItems.length
           ? h(
@@ -3680,176 +2537,6 @@
       ),
     );
 
-    const activeListIdResolved = activeList?.id || state.activeListId;
-    const selectListByIndex = (tabs, nextIdx) => {
-      const target = tabs[nextIdx];
-      if (!target) return;
-      target.focus();
-      target.scrollIntoView({ block: "nearest", inline: "nearest" });
-    };
-
-    const listTabsBar = h(
-      "div",
-      { class: "mylist-bar" },
-      state.lists.length
-        ? h(
-            "div",
-            {
-              class: "mylist-tabs",
-              role: "tablist",
-              "aria-label": "OPAC 我的清單",
-              onkeydown: (e) => {
-                const tabs = [...e.currentTarget.querySelectorAll('[role="tab"]')];
-                const curIdx = tabs.indexOf(document.activeElement);
-                if (curIdx < 0) return;
-                if (e.key === "ArrowRight") {
-                  e.preventDefault();
-                  selectListByIndex(tabs, (curIdx + 1) % tabs.length);
-                } else if (e.key === "ArrowLeft") {
-                  e.preventDefault();
-                  selectListByIndex(tabs, (curIdx - 1 + tabs.length) % tabs.length);
-                } else if (e.key === "Home") {
-                  e.preventDefault();
-                  selectListByIndex(tabs, 0);
-                } else if (e.key === "End") {
-                  e.preventDefault();
-                  selectListByIndex(tabs, tabs.length - 1);
-                }
-              },
-            },
-            state.lists.map((l) => {
-              const isSelected = l.id === activeListIdResolved;
-              return h(
-                "button",
-                {
-                  class: "chip-btn",
-                  type: "button",
-                  role: "tab",
-                  tabindex: isSelected ? "0" : "-1",
-                  disabled: state.favoritesLoading || state.listActionBusy,
-                  "aria-selected": String(isSelected),
-                  onclick: (e) => {
-                    e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
-                    if (l.id === state.activeListId) return;
-                    state.activeListId = l.id;
-                    state.confirmDeleteListId = "";
-                    saveActiveListId(l.id);
-                    void loadFavorites({ listId: l.id }).then(() => render());
-                    render();
-                  },
-                },
-                h("span", null, l.name),
-                l.count != null
-                  ? h("span", { class: "chip-count num" }, formatNumber(l.count))
-                  : null,
-              );
-            }),
-          )
-        : h("span", { class: "meta" }, state.activeListName || "我的清單"),
-      h(
-        "div",
-        { class: "mylist-toolbar", role: "toolbar", "aria-label": "清單操作與顯示模式" },
-        activeList && activeList.canDelete
-          ? state.confirmDeleteListId === activeList.id
-            ? h(
-                "div",
-                { class: "mylist-confirm" },
-                h(
-                  "button",
-                  {
-                    class: "btn small danger",
-                    type: "button",
-                    disabled: state.listActionBusy,
-                    onclick: () => void submitDeleteOpacList(activeList.id),
-                  },
-                  state.listActionBusy ? "刪除中…" : "確定刪除清單",
-                ),
-                h(
-                  "button",
-                  {
-                    class: "btn small ghost",
-                    type: "button",
-                    disabled: state.listActionBusy,
-                    onclick: () => {
-                      state.confirmDeleteListId = "";
-                      render();
-                    },
-                  },
-                  "取消",
-                ),
-              )
-            : h(
-                "button",
-                {
-                  class: "btn small ghost",
-                  type: "button",
-                  disabled: state.listActionBusy,
-                  onclick: () => {
-                    state.confirmDeleteListId = activeList.id;
-                    render();
-                  },
-                },
-                "刪除清單",
-              )
-          : null,
-        viewToggle,
-      ),
-    );
-
-    let createSubmitBtn = null;
-    if (state.listCreateOpen) {
-      createSubmitBtn = h(
-        "button",
-        {
-          class: "btn primary small",
-          type: "submit",
-          disabled: state.listActionBusy || !state.listCreateDraft.trim(),
-        },
-        state.listActionBusy ? "處理中…" : state.listCreateFromTemp ? "保存" : "建立",
-      );
-    }
-
-    const createListForm = state.listCreateOpen
-      ? h(
-          "form",
-          {
-            class: "mylist-create-bar",
-            onsubmit: submitCreateOrSaveOpacList,
-          },
-          h("input", {
-            id: "opacNewListNameInput",
-            class: "input",
-            type: "text",
-            maxlength: "120",
-            placeholder: state.listCreateFromTemp ? "另存清單名稱…" : "新清單名稱…",
-            value: state.listCreateDraft,
-            oninput: (e) => {
-              state.listCreateDraft = e.target.value;
-              if (createSubmitBtn) {
-                createSubmitBtn.disabled = state.listActionBusy || !e.target.value.trim();
-              }
-            },
-            "aria-label": "清單名稱",
-          }),
-          createSubmitBtn,
-          h(
-            "button",
-            {
-              class: "btn ghost small",
-              type: "button",
-              disabled: state.listActionBusy,
-              onclick: () => {
-                state.listCreateOpen = false;
-                state.listCreateDraft = "";
-                state.listCreateFromTemp = false;
-                render();
-              },
-            },
-            "取消",
-          ),
-        )
-      : null;
-
     if (allItems.length) {
       filterClearBtn = h(
         "button",
@@ -3881,13 +2568,19 @@
         )
       : null;
 
-    const workspacePanel = h(
-      "div",
-      { class: "mylist-panel" },
-      listTabsBar,
-      createListForm,
-      filterRow,
-    );
+    const workspacePanel = allItems.length
+      ? h(
+          "div",
+          { class: "mylist-panel" },
+          h(
+            "div",
+            { class: "mylist-bar" },
+            h("span", { class: "meta num" }, `${formatNumber(allItems.length)} 本`),
+            h("div", { class: "mylist-toolbar" }, viewToggle),
+          ),
+          filterRow,
+        )
+      : null;
 
     filterResultsHost.replaceChildren(renderFavoritesResultsBody());
     const bodyNode = filterResultsHost;
@@ -3906,54 +2599,16 @@
           h(
             "div",
             { class: "mylist-hero-actions" },
-            state.canSaveTemp
-              ? h(
-                  "button",
-                  {
-                    class: "btn small",
-                    type: "button",
-                    disabled: state.listActionBusy,
-                    onclick: () => {
-                      state.listCreateOpen = true;
-                      state.listCreateFromTemp = true;
-                      state.listCreateDraft = "";
-                      render();
-                      requestAnimationFrame(() => document.getElementById("opacNewListNameInput")?.focus());
-                    },
-                  },
-                  "保存臨時清單",
-                )
-              : null,
-            state.canCreateList
-              ? h(
-                  "button",
-                  {
-                    class: "btn small",
-                    type: "button",
-                    disabled: state.listActionBusy,
-                    onclick: () => {
-                      state.listCreateOpen = !state.listCreateOpen || state.listCreateFromTemp;
-                      state.listCreateFromTemp = false;
-                      state.listCreateDraft = "";
-                      render();
-                      if (state.listCreateOpen) {
-                        requestAnimationFrame(() => document.getElementById("opacNewListNameInput")?.focus());
-                      }
-                    },
-                  },
-                  "新增清單",
-                )
-              : null,
             h(
               "a",
               {
                 class: "btn small ghost",
-                href: "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/mylists?",
+                href: `${BASE}/open/old-lists`,
                 target: "_blank",
                 rel: "noopener",
               },
               icon("external"),
-              "在官方清單開啟",
+              "舊系統的清單",
             ),
           ),
         ),
@@ -4074,13 +2729,12 @@
     };
 
     const data = state.catalogData;
-    const facets = Array.isArray(data?.facets) ? data.facets : [];
-    const activeTagsSet = new Set(state.catalogTags);
-    const activeFacetGroup =
-      facets.find((g) => g.key === state.catalogFacetGroup) || facets[0] || null;
-
-    const facetBar =
-      state.catalogTags.length || facets.length
+    const buildFacetBar = () => {
+      const facets = Array.isArray(data?.facets) ? data.facets : [];
+      const activeTagsSet = new Set(state.catalogTags);
+      const activeFacetGroup =
+        facets.find((g) => g.key === state.catalogFacetGroup) || facets[0] || null;
+      return state.catalogTags.length || facets.length || data?.facetsPending
         ? h(
             "div",
             { class: "facet-bar" },
@@ -4115,6 +2769,9 @@
                   ),
                 )
               : null,
+            data?.facetsPending
+              ? h("span", { class: "meta", role: "status" }, "正在整理篩選條件…")
+              : null,
             facets.length
               ? h(
                   "div",
@@ -4129,7 +2786,7 @@
                         "aria-pressed": String(activeFacetGroup?.key === g.key),
                         onclick: () => {
                           state.catalogFacetGroup = g.key;
-                          render();
+                          refreshCatalogFacetBar();
                         },
                       },
                       g.label,
@@ -4160,6 +2817,11 @@
               : null,
           )
         : null;
+    };
+    const facetHost = h("div", { id: "catalogFacetHost" }, buildFacetBar());
+    refreshCatalogFacetBar = () => {
+      replaceNodes(facetHost, buildFacetBar());
+    };
 
     const form = h(
       "form",
@@ -4231,7 +2893,7 @@
           "民生新進",
         ),
       ),
-      facetBar,
+      facetHost,
     );
 
     let resultsBody;
@@ -4498,887 +3160,44 @@
   }
 
   // ---------------------------------------------------------------------------
-  // View: My Account / Loans (/library/loans)
+  // Views: loans and rooms (/library/loans, /library/rooms)
+  // Both moved to school pages that need the student's own Microsoft 365 login.
 
-  function renderLoansView() {
-    if (state.overviewError && !state.overview) {
-      return renderAuthOrFatalError(state.overviewError);
-    }
-    const data = state.overview;
-    const acct = data?.account || {
-      checkouts: [],
-      holds: [],
-      fines: [],
-      history: [],
-    };
-    const maskedId = data?.patron?.maskedId || "";
-
-    const sp = new URLSearchParams(location.search);
-    const paramTab = sp.get("tab");
-    if (
-      paramTab &&
-      ["checkouts", "holds", "fines", "history"].includes(paramTab) &&
-      state.loanTab !== paramTab
-    ) {
-      state.loanTab = paramTab;
-    }
-
-    const tabs = [
-      ["checkouts", `借閱中 (${acct.checkouts.length})`],
-      ["holds", `預約中 (${acct.holds.length})`],
-      ["fines", `罰款 (${acct.fines.length})`],
-      ["history", `歷史 (${acct.history.length})`],
-    ];
-
-    const toolbar = h(
-      "div",
-      { class: "toolbar" },
-      h(
-        "div",
-        { class: "seg", role: "tablist" },
-        tabs.map(([k, label]) =>
-          h(
-            "button",
-            {
-              type: "button",
-              role: "tab",
-              "aria-pressed": String(state.loanTab === k),
-              onclick: () => {
-                state.loanTab = k;
-                if (new URLSearchParams(location.search).has("tab")) {
-                  history.replaceState(null, "", routeUrl("loans", `?tab=${k}`));
-                }
-                render();
-              },
-            },
-            label,
-          ),
-        ),
-      ),
-      h("div", { class: "spacer" }),
-      maskedId
-        ? h(
-            "button",
-            {
-              class: "btn small",
-              type: "button",
-              onclick: () => {
-                state.privacyRevealed = !state.privacyRevealed;
-                render();
-              },
-            },
-            icon(state.privacyRevealed ? "eye-off" : "eye"),
-            state.privacyRevealed ? `證號 ${maskedId}` : "顯示借閱證號",
-          )
-        : null,
-    );
-
-    let panelContent;
-    if (data?.sectionErrors?.opacCode === "LIBRARY_OPAC_LOGIN_REQUIRED") {
-      panelContent = renderOpacLoginCard({
-        heading: "登入館藏查詢系統 (OPAC)",
-        noticeText:
-          "學校圖書館對校外伺服器停用自動登入，且已停用舊版 4 碼預設密碼。請先至官方館藏重設符合複雜度的新密碼，再於此輸入身分證字號與密碼以檢視借閱帳戶與線上續借。",
-        onSuccess: async () => {
-          await Promise.all([
-            loadOverview({ force: true }),
-            loadFavorites({ force: true }),
-          ]);
-        },
-      });
-    } else if (data?.sectionErrors?.opac) {
-      panelContent = h(
-        "div",
-        { class: "notice danger", style: "margin-top:16px" },
-        icon("alert"),
-        h("span", null, data.sectionErrors.opac),
-      );
-    } else if (state.loanTab === "checkouts") {
-      const renewableLoans = acct.checkouts.filter((c) => c.renewable);
-      const renewableAny = renewableLoans.length > 0;
-      const allSelected =
-        renewableAny &&
-        renewableLoans.every((c) => state.selectedRenewIds.has(c.id));
-      panelContent = h(
-        "section",
-        { class: "section" },
-        h(
-          "div",
-          { class: "list" },
-          acct.checkouts.length
-            ? acct.checkouts.map((loan) => {
-                const selected = loan.renewable && state.selectedRenewIds.has(loan.id);
-                const subText = [loan.callNumber, loan.renewals].filter(Boolean).join(" · ");
-                if (!renewableAny) {
-                  return h(
-                    "div",
-                    { class: "row" },
-                    h("div", { class: "row-icon accent" }, icon("book")),
-                    h(
-                      "div",
-                      { style: "min-width:0" },
-                      h("div", { class: "row-title" }, loan.title),
-                      h("div", { class: "row-sub num" }, subText),
-                    ),
-                    h(
-                      "div",
-                      { class: "row-end" },
-                      h("span", { class: "chip num" }, loan.dueDate || "借閱中"),
-                    ),
-                  );
-                }
-                if (loan.renewable) {
-                  return h(
-                    "label",
-                    {
-                      class: "row loan-row loan-row--selectable",
-                      "data-selected": selected ? "true" : "false",
-                    },
-                    h(
-                      "span",
-                      { class: "loan-check-slot" },
-                      h("input", {
-                        type: "checkbox",
-                        class: "loan-check-input",
-                        checked: selected,
-                        "aria-label": `選擇續借 ${loan.title}`,
-                        onchange: (e) => {
-                          if (e.target.checked) state.selectedRenewIds.add(loan.id);
-                          else state.selectedRenewIds.delete(loan.id);
-                          render();
-                        },
-                      }),
-                      h("span", { class: "loan-check-box", "aria-hidden": "true" }, icon("check")),
-                    ),
-                    h(
-                      "div",
-                      { style: "min-width:0" },
-                      h("div", { class: "row-title" }, loan.title),
-                      h("div", { class: "row-sub num" }, subText),
-                    ),
-                    h(
-                      "div",
-                      { class: "row-end" },
-                      h("span", { class: "chip accent num" }, loan.dueDate || "借閱中"),
-                    ),
-                  );
-                }
-                return h(
-                  "div",
-                  { class: "row loan-row loan-row--locked" },
-                  h(
-                    "span",
-                    { class: "loan-check-slot" },
-                    h("input", {
-                      type: "checkbox",
-                      class: "loan-check-input",
-                      disabled: true,
-                      "aria-label": `${loan.title}（不可續借）`,
-                    }),
-                    h("span", { class: "loan-check-box", "aria-hidden": "true" }, icon("check")),
-                  ),
-                  h(
-                    "div",
-                    { style: "min-width:0" },
-                    h("div", { class: "row-title" }, loan.title),
-                    h("div", { class: "row-sub num" }, subText),
-                  ),
-                  h(
-                    "div",
-                    { class: "row-end" },
-                    h("span", { class: "chip num" }, loan.dueDate || "借閱中"),
-                  ),
-                );
-              })
-            : h("div", { class: "empty" }, icon("book"), h("strong", null, "目前無借閱中館藏")),
-        ),
-        renewableAny
-          ? h(
-              "div",
-              { class: "actions" },
-              h(
-                "button",
-                {
-                  class: "btn primary",
-                  type: "button",
-                  disabled: state.selectedRenewIds.size === 0 || state.renewBusy,
-                  onclick: async () => {
-                    state.renewBusy = true;
-                    state.renewFeedback = null;
-                    render();
-                    try {
-                      const reply = await apiJson("/api/library/opac/renew", {
-                        method: "POST",
-                        body: JSON.stringify({
-                          itemIds: [...state.selectedRenewIds],
-                        }),
-                      });
-                      state.selectedRenewIds.clear();
-                      state.renewFeedback = {
-                        kind: "success",
-                        text: reply.message || "續借請求已送出。",
-                      };
-                      await loadOverview({ force: true });
-                    } catch (err) {
-                      state.renewFeedback = {
-                        kind: "danger",
-                        text: err?.message || "續借失敗，請稍後再試。",
-                      };
-                    } finally {
-                      state.renewBusy = false;
-                      render();
-                    }
-                  },
-                },
-                state.renewBusy ? "續借中…" : `續借已選 (${state.selectedRenewIds.size})`,
-              ),
-              renewableLoans.length > 1
-                ? h(
-                    "button",
-                    {
-                      class: "btn ghost",
-                      type: "button",
-                      disabled: state.renewBusy,
-                      onclick: () => {
-                        if (allSelected) {
-                          for (const c of renewableLoans) state.selectedRenewIds.delete(c.id);
-                        } else {
-                          for (const c of renewableLoans) state.selectedRenewIds.add(c.id);
-                        }
-                        render();
-                      },
-                    },
-                    allSelected ? "取消全選" : "全選可續借",
-                  )
-                : null,
-            )
-          : null,
-        state.renewFeedback
-          ? h(
-              "div",
-              { class: `notice ${state.renewFeedback.kind}`, style: "margin-top:12px" },
-              icon(state.renewFeedback.kind === "success" ? "check" : "alert"),
-              h("span", null, state.renewFeedback.text),
-            )
-          : null,
-      );
-    } else if (state.loanTab === "holds") {
-      panelContent = h(
-        "section",
-        { class: "section" },
-        h(
-          "div",
-          { class: "list" },
-          acct.holds.length
-            ? acct.holds.map((hold) =>
-                h(
-                  "div",
-                  { class: "row" },
-                  h("div", { class: "row-icon accent" }, icon("bookmark")),
-                  h(
-                    "div",
-                    { style: "min-width:0" },
-                    h("div", { class: "row-title" }, hold.title),
-                    h("div", { class: "row-sub num" }, [hold.pickupLibrary, hold.expiresAt].filter(Boolean).join(" · ")),
-                  ),
-                  h("div", { class: "row-end" }, h("span", { class: "chip accent" }, hold.status || "預約中")),
-                ),
-              )
-            : h("div", { class: "empty" }, icon("bookmark"), h("strong", null, "目前無預約中館藏")),
-        ),
-      );
-    } else if (state.loanTab === "fines") {
-      panelContent = h(
-        "section",
-        { class: "section" },
-        h(
-          "div",
-          { class: "list" },
-          acct.fines.length
-            ? acct.fines.map((fine) =>
-                h(
-                  "div",
-                  { class: "row" },
-                  h("div", { class: "row-icon danger" }, icon("credit")),
-                  h(
-                    "div",
-                    { style: "min-width:0" },
-                    h("div", { class: "row-title" }, fine.title),
-                    h("div", { class: "row-sub num" }, [fine.reason, fine.date].filter(Boolean).join(" · ")),
-                  ),
-                  h("div", { class: "row-end" }, h("span", { class: "chip urgent num" }, fine.amount)),
-                ),
-              )
-            : h("div", { class: "empty" }, icon("check"), h("strong", null, "無待繳罰款"), `目前累計：${data?.summary?.finesTotal || "NT$0.00"}`),
-        ),
-      );
-    } else {
-      panelContent = h(
-        "section",
-        { class: "section" },
-        h(
-          "div",
-          { class: "list" },
-          acct.history.length
-            ? acct.history.map((item) =>
-                h(
-                  "div",
-                  { class: "row" },
-                  h("div", { class: "row-icon" }, icon("book")),
-                  h(
-                    "div",
-                    { style: "min-width:0" },
-                    h("div", { class: "row-title" }, item.title),
-                    item.author ? h("div", { class: "row-sub" }, item.author) : null,
-                  ),
-                  h("div", { class: "row-end" }, item.checkoutDate ? h("span", { class: "meta num" }, item.checkoutDate) : null),
-                ),
-              )
-            : h("div", { class: "empty" }, icon("book"), h("strong", null, "無借閱歷史紀錄")),
-        ),
-      );
-    }
-
+  function renderMovedServiceView({ title, message, services }) {
     return h(
       "div",
       null,
+      h("div", { class: "hero" }, h("h1", null, title)),
+      h("div", { class: "notice" }, icon("external"), h("span", null, message)),
+      h("section", { class: "section" }, renderServiceGrid(services)),
       h(
-        "div",
-        { class: "hero" },
-        h("h1", null, "借閱帳戶"),
-        h(
-          "div",
-          { class: "hero-side" },
-          h("span", { class: "chip done" }, `狀態 ${data?.status || "OK"}`),
-        ),
+        "p",
+        { class: "meta" },
+        "登入帳號為 s＋學號＋@ad1.nutc.edu.tw，密碼與 ePortal 相同。",
       ),
-      toolbar,
-      panelContent,
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // View: Rooms & Study Carrels (/library/rooms)
-
-  function buildCalendarPanel(onSelectDate) {
-    const cal = state.calData;
-    const year = cal?.year || state.calYear;
-    const month = cal?.month || state.calMonth;
-    const daysMap = new Map((cal?.days || []).map((d) => [d.day, d]));
-
-    const firstWeekday = new Date(year, month - 1, 1).getDay();
-    const totalDays = new Date(year, month, 0).getDate();
-
-    const stepMonth = (delta) => {
-      const dt = new Date(year, month - 1 + delta, 1);
-      void loadCarrelCalendar({ year: dt.getFullYear(), month: dt.getMonth() + 1 });
-    };
-
-    const gridCells = [];
-    for (let i = 0; i < firstWeekday; i += 1) {
-      gridCells.push(h("div", { class: "cal-day empty", "aria-hidden": "true" }));
-    }
-    for (let d = 1; d <= totalDays; d += 1) {
-      const dateKey = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const dayData = daysMap.get(d);
-      const avail = dayData?.availableRooms || [];
-      gridCells.push(
-        h(
-          "button",
-          {
-            class: `cal-day${state.selectedDateKey === dateKey ? " selected" : ""}`,
-            type: "button",
-            "aria-label": `${dateKey} 可借 ${avail.length} 間`,
-            onclick: () => {
-              state.selectedDateKey = dateKey;
-              onSelectDate(dateKey);
-              render();
-            },
-          },
-          h("span", { class: "cal-day-num" }, String(d)),
-          dayData
-            ? h(
-                "span",
-                { class: "cal-day-dots" },
-                ["1", "2", "3", "4", "5", "6", "7"].map((r) =>
-                  h("i", {
-                    class: `cal-dot${avail.includes(r) ? "" : " booked"}`,
-                    title: `10F-${r}`,
-                  }),
-                ),
-              )
-            : null,
-        ),
-      );
-    }
-
-    const selectedEntry = state.selectedDateKey
-      ? (cal?.days || []).find((d) => d.dateKey === state.selectedDateKey)
-      : null;
-
-    return h(
-      "div",
-      { class: "panel" },
-      h(
-        "div",
-        { class: "cal-head" },
-        h("h2", null, "研究小間可預約月曆"),
-        h(
-          "div",
-          { class: "cal-nav" },
-          h(
-            "button",
-            {
-              class: "btn small",
-              type: "button",
-              disabled: state.calLoading,
-              onclick: () => stepMonth(-1),
-              "aria-label": "上個月",
-            },
-            icon("left"),
-          ),
-          h("span", { class: "cal-month" }, `${year} 年 ${month} 月`),
-          h(
-            "button",
-            {
-              class: "btn small",
-              type: "button",
-              disabled: state.calLoading,
-              onclick: () => stepMonth(1),
-              "aria-label": "下個月",
-            },
-            icon("right"),
-          ),
-        ),
-      ),
-      state.calError
-        ? h("div", { class: "notice danger" }, icon("alert"), h("span", null, state.calError))
-        : h(
-            "div",
-            null,
-            h(
-              "div",
-              { class: "cal-weekdays" },
-              ["日", "一", "二", "三", "四", "五", "六"].map((w) => h("span", null, w)),
-            ),
-            h("div", { class: "cal-days" }, gridCells),
-            h(
-              "div",
-              { class: "cal-legend" },
-              h("span", null, h("i", { class: "cal-dot" }), "可預約 (10F-1 ~ 10F-7)"),
-              h("span", null, h("i", { class: "cal-dot booked" }), "已額滿"),
-            ),
-            state.calNote
-              ? h(
-                  "div",
-                  { class: "notice", style: "margin-top:12px" },
-                  icon("alert"),
-                  h("span", null, state.calNote),
-                )
-              : null,
-            selectedEntry
-              ? h(
-                  "div",
-                  { class: "notice", style: "margin-top:12px" },
-                  icon("calendar"),
-                  h(
-                    "span",
-                    { class: "num" },
-                    `${selectedEntry.dateKey} 可借：${
-                      selectedEntry.availableRooms.length
-                        ? selectedEntry.availableRooms.map((r) => `10F-${r}`).join("、")
-                        : "已全部預約"
-                    }`,
-                  ),
-                )
-              : null,
-          ),
-    );
+  function renderLoansView() {
+    return renderMovedServiceView({
+      title: "借閱與預約",
+      message: "圖書館已換新系統，借閱紀錄、續借與預約請到學校的新館藏系統辦理。",
+      services: [
+        ["account", "我的借閱、續借與預約", "Microsoft 365 登入", "book"],
+        ["patron-rights", "讀者權益聲明", "首次使用前確認", "check"],
+      ],
+    });
   }
 
   function renderRoomsView() {
-    if (state.overviewError && !state.overview) {
-      return renderAuthOrFatalError(state.overviewError);
-    }
-
-    const carrels = state.overview?.carrels || {};
-    const defaults = carrels.formDefaults || {
-      role: "學生",
-      department: "",
-      phone: "",
-      email: "",
-      altEmail: "",
-      periods: [
-        { value: "1", label: "整天" },
-        { value: "2", label: "9時-13時" },
-        { value: "3", label: "13時-17時" },
-        { value: "4", label: "17時-21時" },
+    return renderMovedServiceView({
+      title: "空間預約",
+      message: "研究小間、討論室與放映室的預約、查詢與取消，請到學校的新空間預約系統辦理。",
+      services: [
+        ["rooms", "空間預約系統", "Microsoft 365 登入", "door"],
+        ["room-rules", "空間使用規則", "圖書館公告", "file"],
       ],
-      rooms: ["1", "2", "3", "4", "5", "6", "7"].map((v) => ({
-        value: v,
-        label: `研究小間10F-${v}`,
-      })),
-      rules: [],
-    };
-    const reservations = carrels.reservations || [];
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const initialDate = state.selectedDateKey || todayIso;
-    const draft = state.carrelDraft;
-    const draftVal = (key, fallback) =>
-      Object.prototype.hasOwnProperty.call(draft, key) ? draft[key] : fallback;
-
-    const currentRole = draftVal("role", defaults.role || "學生");
-    const currentRoom = draftVal("room", defaults.rooms[0]?.value || "1");
-    const currentPeriod = draftVal("timePeriod", "2");
-
-    const roleSelect = createSelect({
-      id: "carrelRole",
-      options: ["學生", "研究生", "專任教師"],
-      value: currentRole,
-      ariaLabel: "身份別",
-      onChange: (val) => {
-        draft.role = val;
-      },
     });
-    const roomSelect = createSelect({
-      id: "carrelRoom",
-      options: defaults.rooms,
-      value: currentRoom,
-      ariaLabel: "研究小間",
-      onChange: (val) => {
-        draft.room = val;
-      },
-    });
-    const periodSelect = createSelect({
-      id: "carrelPeriod",
-      options: defaults.periods,
-      value: currentPeriod,
-      ariaLabel: "借用時段",
-      onChange: (val) => {
-        draft.timePeriod = val;
-      },
-    });
-    const dateStartInput = h("input", {
-      class: "input num",
-      id: "carrelStart",
-      type: "date",
-      value: draftVal("dateStart", initialDate),
-      oninput: (e) => {
-        draft.dateStart = e.target.value;
-        state.selectedDateKey = e.target.value;
-      },
-      required: true,
-    });
-    const dateEndInput = h("input", {
-      class: "input num",
-      id: "carrelEnd",
-      type: "date",
-      value: draftVal("dateEnd", initialDate),
-      oninput: (e) => {
-        draft.dateEnd = e.target.value;
-      },
-      required: true,
-    });
-    const deptInput = h("input", {
-      class: "input",
-      id: "carrelDept",
-      type: "text",
-      placeholder: "例如：資工三甲",
-      value: draftVal("department", defaults.department || ""),
-      oninput: (e) => {
-        draft.department = e.target.value;
-      },
-      required: true,
-    });
-    const phoneInput = h("input", {
-      class: "input num",
-      id: "carrelPhone",
-      type: "tel",
-      placeholder: "聯絡電話",
-      value: draftVal("phone", defaults.phone || ""),
-      oninput: (e) => {
-        draft.phone = e.target.value;
-      },
-      required: true,
-    });
-    const emailInput = h("input", {
-      class: "input",
-      id: "carrelEmail",
-      type: "email",
-      value: draftVal("email", defaults.email || ""),
-      oninput: (e) => {
-        draft.email = e.target.value;
-      },
-      required: true,
-    });
-    const altEmailInput = h("input", {
-      class: "input",
-      id: "carrelAltEmail",
-      type: "email",
-      placeholder: "備用信箱",
-      value: draftVal("altEmail", defaults.altEmail || defaults.email || ""),
-      oninput: (e) => {
-        draft.altEmail = e.target.value;
-      },
-      required: true,
-    });
-
-    const calendarPanel = buildCalendarPanel((pickedIso) => {
-      draft.dateStart = pickedIso;
-      draft.dateEnd = pickedIso;
-      dateStartInput.value = pickedIso;
-      dateEndInput.value = pickedIso;
-    });
-
-    const isValidEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-
-    const bookingForm = h(
-      "form",
-      {
-        class: "panel",
-        novalidate: true,
-        onsubmit: async (e) => {
-          e.preventDefault();
-          const dateStart = dateStartInput.value.trim();
-          const dateEnd = dateEndInput.value.trim();
-          const department = deptInput.value.trim();
-          const phone = phoneInput.value.trim();
-          const email = emailInput.value.trim();
-          const altEmail = altEmailInput.value.trim();
-
-          const failValidation = (text, el) => {
-            state.bookingFeedback = { kind: "danger", text };
-            render();
-            requestAnimationFrame(() => el?.focus());
-          };
-
-          if (!dateStart || !dateEnd || dateEnd < dateStart) {
-            return failValidation("借用起始與結束日期不正確。", !dateStart ? dateStartInput : dateEndInput);
-          }
-          if (dateStart === dateEnd) {
-            const pickedDay = (state.calData?.days || []).find((d) => d.dateKey === dateStart);
-            if (pickedDay && Array.isArray(pickedDay.availableRooms)) {
-              if (pickedDay.availableRooms.length === 0) {
-                return failValidation(`${dateStart} 的研究小間已全部預約，請改選其他日期。`, dateStartInput);
-              }
-              if (!pickedDay.availableRooms.includes(roomSelect.value)) {
-                return failValidation(`研究小間 10F-${roomSelect.value} 於 ${dateStart} 已被預約，請改選其他小間。`, roomSelect.querySelector("button") || roomSelect);
-              }
-            }
-          }
-          if (!department) return failValidation("請填寫所屬單位。", deptInput);
-          if (!phone) return failValidation("請填寫聯絡電話。", phoneInput);
-          if (!isValidEmail(email)) return failValidation("請填寫有效的電子郵件。", emailInput);
-          if (!isValidEmail(altEmail)) return failValidation("請填寫有效的備用電子郵件。", altEmailInput);
-
-          state.bookingBusy = true;
-          state.bookingFeedback = null;
-          render();
-          try {
-            const reply = await apiJson("/api/library/rooms/carrel/book", {
-              method: "POST",
-              body: JSON.stringify({
-                role: roleSelect.value,
-                room: roomSelect.value,
-                timePeriod: periodSelect.value,
-                dateStart,
-                dateEnd,
-                department,
-                phone,
-                email,
-                altEmail,
-              }),
-            });
-            state.bookingFeedback = { kind: "success", text: reply.message };
-            await Promise.all([
-              loadOverview({ force: true }),
-              loadCarrelCalendar({ force: true }),
-            ]);
-          } catch (err) {
-            state.bookingFeedback = {
-              kind: "danger",
-              text: err?.message || "送出預約失敗。",
-            };
-          } finally {
-            state.bookingBusy = false;
-            render();
-          }
-        },
-      },
-      h(
-        "div",
-        { class: "panel-head" },
-        h("h2", null, "預約研究小間"),
-        h(
-          "a",
-          {
-            class: "meta",
-            href: `${BASE}/open/carrel`,
-            target: "_blank",
-            rel: "noopener",
-          },
-          "在官方表單開啟",
-        ),
-      ),
-      h(
-        "div",
-        { class: "form-grid" },
-        h("div", { class: "field" }, h("label", { for: "carrelRoom" }, "研究小間"), roomSelect),
-        h("div", { class: "field" }, h("label", { for: "carrelPeriod" }, "借用時段"), periodSelect),
-        h("div", { class: "field" }, h("label", { for: "carrelStart" }, "起始日期"), dateStartInput),
-        h("div", { class: "field" }, h("label", { for: "carrelEnd" }, "結束日期"), dateEndInput),
-        h("div", { class: "field" }, h("label", { for: "carrelRole" }, "身份別"), roleSelect),
-        h("div", { class: "field" }, h("label", { for: "carrelDept" }, "所屬單位"), deptInput),
-        h("div", { class: "field" }, h("label", { for: "carrelPhone" }, "聯絡電話"), phoneInput),
-        h("div", { class: "field wide" }, h("label", { for: "carrelEmail" }, "電子郵件"), emailInput),
-        h("div", { class: "field wide" }, h("label", { for: "carrelAltEmail" }, "備用電子郵件"), altEmailInput),
-      ),
-      defaults.rules?.length
-        ? h(
-            "details",
-            { class: "rules-box" },
-            h("summary", null, "借用規範（10F-1–10F-3 學生每次 4 小時，限 1–5 人）"),
-            h(
-              "div",
-              { class: "rules-body" },
-              defaults.rules.map((r) => h("div", null, r)),
-            ),
-          )
-        : null,
-      state.bookingFeedback
-        ? h(
-            "div",
-            { class: `notice ${state.bookingFeedback.kind}`, style: "margin-top:12px" },
-            icon(state.bookingFeedback.kind === "success" ? "check" : "alert"),
-            h("span", null, state.bookingFeedback.text),
-          )
-        : null,
-      h(
-        "div",
-        { class: "actions" },
-        h(
-          "button",
-          { class: "btn primary", type: "submit", disabled: state.bookingBusy },
-          state.bookingBusy ? "送出中…" : "確定預約",
-        ),
-      ),
-    );
-
-    const activeSection = h(
-      "section",
-      { class: "section" },
-      h("div", { class: "section-head" }, h("h2", null, "我的研究小間預約紀錄")),
-      state.overview?.sectionErrors?.carrels
-        ? h("div", { class: "notice danger" }, icon("alert"), h("span", null, state.overview.sectionErrors.carrels))
-        : h(
-            "div",
-            { class: "list" },
-            reservations.length
-              ? reservations.map((res) =>
-                  h(
-                    "div",
-                    { class: "row" },
-                    h("div", { class: "row-icon done" }, icon("door")),
-                    h(
-                      "div",
-                      { style: "min-width:0" },
-                      h("div", { class: "row-title" }, res.room),
-                      h("div", { class: "row-sub num" }, [res.dateRange, res.timePeriod].filter(Boolean).join(" · ")),
-                    ),
-                    h(
-                      "div",
-                      { class: "row-end" },
-                      res.status ? h("span", { class: "chip done" }, res.status) : null,
-                      res.canCancel
-                        ? state.confirmCancelId === res.targetId
-                          ? h(
-                              "button",
-                              {
-                                class: "btn small danger",
-                                type: "button",
-                                disabled: state.cancelBusyId === res.targetId,
-                                onclick: async () => {
-                                  state.cancelBusyId = res.targetId;
-                                  render();
-                                  try {
-                                    await apiJson("/api/library/rooms/carrel/cancel", {
-                                      method: "POST",
-                                      body: JSON.stringify({ targetId: res.targetId }),
-                                    });
-                                    state.confirmCancelId = "";
-                                    await Promise.all([
-                                      loadOverview({ force: true }),
-                                      loadCarrelCalendar({ force: true }),
-                                    ]);
-                                  } catch (err) {
-                                    state.bookingFeedback = {
-                                      kind: "danger",
-                                      text: err?.message || "取消預約失敗。",
-                                    };
-                                  } finally {
-                                    state.cancelBusyId = "";
-                                    render();
-                                  }
-                                },
-                              },
-                              state.cancelBusyId === res.targetId ? "取消中…" : "確定取消",
-                            )
-                          : h(
-                              "button",
-                              {
-                                class: "btn small",
-                                type: "button",
-                                onclick: () => {
-                                  state.confirmCancelId = res.targetId;
-                                  render();
-                                },
-                              },
-                              "取消預約",
-                            )
-                        : null,
-                    ),
-                  ),
-                )
-              : h("div", { class: "empty" }, icon("door"), h("strong", null, "目前沒有研究小間預約紀錄")),
-          ),
-    );
-
-    const otherRooms = h(
-      "section",
-      { class: "section" },
-      h("div", { class: "section-head" }, h("h2", null, "其他空間申請")),
-      h(
-        "div",
-        { class: "service-grid" },
-        [
-          ["group-discuss", "預約團體討論室 (10F)", "6 人以上小組討論，至多 4 小時", "users"],
-          ["group-screening", "預約團體放映室", "多媒體視聽空間預約", "door"],
-          ["orientation", "預約新生利用教育", "圖書館利用教育場次預約", "calendar"],
-        ].map(([key, title, sub, ic]) =>
-          h(
-            "a",
-            {
-              class: "service",
-              href: `${BASE}/open/${key}`,
-              target: "_blank",
-              rel: "noopener",
-            },
-            h("div", { class: "service-icon" }, icon(ic)),
-            h("div", { class: "service-title" }, title),
-            h("div", { class: "service-foot" }, icon("external"), sub),
-          ),
-        ),
-      ),
-    );
-
-    return h(
-      "div",
-      null,
-      h("div", { class: "hero" }, h("h1", null, "空間預約")),
-      h("div", { class: "rooms-grid" }, calendarPanel, bookingForm),
-      activeSection,
-      otherRooms,
-    );
   }
 
   // ---------------------------------------------------------------------------
@@ -5516,8 +3335,10 @@
       "section",
       { class: "section" },
       h("div", { class: "section-head" }, h("h2", null, "EndNote 書目管理軟體")),
-      state.overview?.sectionErrors?.downloads
-        ? h("div", { class: "notice danger" }, icon("alert"), h("span", null, state.overview.sectionErrors.downloads))
+      state.overviewError || state.overview?.sectionErrors?.downloads
+        ? renderDownloadsError(
+            state.overviewError || new Error(state.overview.sectionErrors.downloads),
+          )
         : h(
             "div",
             { class: "list" },
@@ -5544,38 +3365,20 @@
                     ),
                   ),
                 )
-              : h("div", { class: "empty" }, icon("download"), h("strong", null, "尚未取得軟體下載清單")),
+              : h("div", { class: "empty" }, icon("download"), h("strong", null, state.overview ? "目前沒有可下載的軟體" : "載入下載清單中…")),
           ),
     );
 
     const toolsSection = h(
       "section",
       { class: "section" },
-      h("div", { class: "section-head" }, h("h2", null, "其他圖書館資源與設定")),
-      h(
-        "div",
-        { class: "service-grid" },
-        [
-          ["ejournals", "電子期刊", "Serials Solutions 電子期刊", "database"],
-          ["summon", "電子資源探索 (Summon)", "跨庫探索檢索", "compass"],
-          ["recommend", "書刊推薦", "線上推薦圖書採購", "book"],
-          ["patron-rights", "讀者權益聲明", "電子郵件與開通簽核", "check"],
-          ["reset-pin", "重設館藏查詢密碼", "更改 OPAC 個人密碼", "lock"],
-        ].map(([key, title, sub, ic]) =>
-          h(
-            "a",
-            {
-              class: "service",
-              href: `${BASE}/open/${key}`,
-              target: "_blank",
-              rel: "noopener",
-            },
-            h("div", { class: "service-icon" }, icon(ic)),
-            h("div", { class: "service-title" }, title),
-            h("div", { class: "service-foot" }, icon("external"), sub),
-          ),
-        ),
-      ),
+      h("div", { class: "section-head" }, h("h2", null, "其他圖書館資源")),
+      renderServiceGrid([
+        ["ejournals", "電子期刊", "期刊文獻檢索", "database"],
+        ["summon", "電子資源探索 (Summon)", "跨庫探索檢索", "compass"],
+        ["recommend", "書刊推薦", "線上推薦圖書採購", "book"],
+        ["patron-rights", "讀者權益聲明", "Microsoft 365 登入", "check"],
+      ]),
     );
 
     return h(
@@ -5654,7 +3457,9 @@
       h(
         "span",
         { class: "meta num" },
-        summaryText,
+        data.truncated
+          ? `${summaryText}。學校館藏系統最多只能瀏覽前 ${formatNumber(data.totalPages * pageSize)} 筆，請用關鍵字或篩選條件縮小範圍。`
+          : summaryText,
       ),
     ];
   }
@@ -5796,9 +3601,6 @@
         render();
       }
 
-      if (nextRes.availabilityPending && freshItems.length) {
-        void hydrateCatalogAvailability(freshItems, reqId);
-      }
       scheduleNextPagePrefetch(data);
       requestAnimationFrame(() => {
         maybeLoadMoreFromViewport();
@@ -5830,6 +3632,8 @@
   const rootWrap = h("div", { id: "libraryApp" }, headerSlot, mainEl);
   document.body.append(rootWrap, modalEl);
   let lastRouteName = "";
+  // Books saved from the retired catalog have other ids and no live status.
+  const RECORD_ID = /^99\d{8,20}$/;
   const favoriteAvailabilityAttemptedIds = new Set();
 
   function render() {
@@ -5855,28 +3659,22 @@
         void runCatalogSearch();
       }
     }
-    if (route.name === "favorites") {
-      if (!state.favoritesLoaded && !state.favoritesLoading && !state.favoritesErrorObj) {
-        void loadFavorites({ listId: state.activeListId }).then(() => render());
-      } else {
-        const pendingFavs = state.favorites
-          .filter(
-            (item) =>
-              /^\d+$/.test(String(item.id || "")) &&
-              item.availableCount == null &&
-              !favoriteAvailabilityAttemptedIds.has(String(item.id)),
-          )
-          .slice(0, 48);
-        if (pendingFavs.length) {
-          for (const item of pendingFavs) {
-            favoriteAvailabilityAttemptedIds.add(String(item.id));
-          }
-          void hydrateCatalogAvailability(pendingFavs, catalogRequestSeq);
-        }
+    if (route.name === "favorites" || route.name === "home") {
+      const unchecked = state.favorites
+        .filter((item) => RECORD_ID.test(item.id) && !favoriteAvailabilityAttemptedIds.has(item.id))
+        .slice(0, 48);
+      if (unchecked.length) {
+        for (const item of unchecked) favoriteAvailabilityAttemptedIds.add(item.id);
+        void hydrateFavoriteAvailability(unchecked);
       }
     }
-    if (route.name === "rooms" && !state.calData && !state.calLoading && !state.calError) {
-      void loadCarrelCalendar();
+    if (
+      route.name === "resources" &&
+      !state.overview &&
+      !state.overviewLoading &&
+      !state.overviewError
+    ) {
+      void loadOverview().then(() => render());
     }
     if (route.name === "resources" && !state.dbData && !state.dbLoading && !state.dbError) {
       void runDatabasesLoad();
@@ -5886,7 +3684,7 @@
       home: "圖書館",
       catalog: "館藏查詢 · 圖書館",
       favorites: "我的清單 · 圖書館",
-      loans: "借閱帳戶 · 圖書館",
+      loans: "借閱與預約 · 圖書館",
       rooms: "空間預約 · 圖書館",
       resources: "電子資源 · 圖書館",
     };
@@ -5960,39 +3758,11 @@
   window.NutcTheme?.init?.();
   void (async () => {
     hydrateLibrarySnapshot();
-    const hadCachedOverview = Boolean(state.overview);
-    const hadCachedFavorites = Boolean(state.favoritesLoaded);
-    const prevOverviewSig = hadCachedOverview ? JSON.stringify(state.overview) : "";
-    const prevFavSig = hadCachedFavorites
-      ? JSON.stringify({
-          lists: state.lists,
-          activeListId: state.activeListId,
-          favorites: state.favorites,
-        })
-      : "";
-
+    const before = JSON.stringify(state.favorites);
+    const hadFavorites = state.favoritesLoaded;
     render();
-    await Promise.all([
-      loadOverview({ silent: hadCachedOverview }),
-      loadFavorites({ listId: state.activeListId, silent: hadCachedFavorites }),
-    ]);
-
-    const nextOverviewSig = state.overview ? JSON.stringify(state.overview) : "";
-    const nextFavSig = state.favoritesLoaded
-      ? JSON.stringify({
-          lists: state.lists,
-          activeListId: state.activeListId,
-          favorites: state.favorites,
-        })
-      : "";
-    if (
-      !hadCachedOverview ||
-      !hadCachedFavorites ||
-      prevOverviewSig !== nextOverviewSig ||
-      prevFavSig !== nextFavSig ||
-      state.overviewError ||
-      state.favoritesErrorObj
-    ) {
+    await loadFavorites({ silent: hadFavorites });
+    if (!hadFavorites || JSON.stringify(state.favorites) !== before || state.favoritesError) {
       render();
     }
     scheduleWorkspacePreload();

@@ -1,5 +1,5 @@
-// 100% fictional fixture catalog, inline SVG cover art, loans, 10F carrel
-// calendar/booking state, and database directory for the Library Hub demo.
+// 100% fictional fixture catalog, inline SVG cover art, saved books, and
+// database directory for the Library Hub demo.
 
 function escapeXml(text) {
   return String(text || "")
@@ -212,7 +212,6 @@ const SEED_BOOKS = [
       "Focused on practical API product thinking: choosing between REST, GraphQL, and webhooks, designing predictable pagination and error schemas, and establishing sustainable versioning workflows.",
     summarySource: "Google Books（示範資料）",
     authorBio: "Authors led developer platform teams at Slack and Twitter, shaping public API ecosystems used by millions of developers.",
-    electronicUrl: "#demo-external",
     notes: ["校內網域／圖書館帳密驗證後可直接線上閱讀全文 PDF / ePub"],
     holdings: [
       { branch: "臺中科技大學 - 電子書平台", callNumber: "EBOOK QA76.76.A63", itemType: "電子書 (無複本限制)", barcode: "EB-88201", status: "可線上閱讀" },
@@ -291,7 +290,6 @@ const SEED_BOOKS = [
     summary:
       "Written by the creator of Keras, offering an intuitive, code-first explanation of deep learning principles from gradient tape mechanics to Transformers.",
     summarySource: "Open Library（示範資料）",
-    electronicUrl: "#demo-external",
     notes: ["含紙本與電子版雙載體"],
     holdings: [
       { branch: "臺中科技大學 - 三民總館", callNumber: "Q325.7 .C46 2023", itemType: "西文圖書", barcode: "D355120", status: "在架上" },
@@ -386,10 +384,21 @@ const TOPIC_LIBRARY = [
   ["LIT", "當代華文小說", ["現代散文", "都市小說", "文化觀察"]],
 ];
 
+/** Same shape as a real catalog record id, so the page treats demo books alike. */
+function demoRecordId(index) {
+  return `99${String(index + 1).padStart(10, "0")}`;
+}
+
+/** The three states the real catalog reports for a record. */
+function demoAvailability(book, availableCount) {
+  if (book.scopes.includes("EBOOK")) return "online";
+  return availableCount > 0 ? "available" : "unavailable";
+}
+
 function generateDemoCatalog() {
   const list = SEED_BOOKS.map((book, index) => {
     const pal = PALETTES[index % PALETTES.length];
-    const id = 10001 + index;
+    const id = demoRecordId(index);
     const avail = book.holdings.filter((h) => /在架|可/.test(h.status)).length;
     return {
       ...book,
@@ -397,10 +406,10 @@ function generateDemoCatalog() {
       detailPath: `/demo/bib/${id}`,
       officialUrl: "#demo-external",
       publisherYear: `${book.publisher}，${book.year}`,
+      availabilityStatus: demoAvailability(book, avail),
       availableCount: avail,
       totalCount: book.holdings.length,
       holdsCount: avail === 0 ? 2 : 0,
-      holdable: true,
       coverProxyUrl: makeBookCoverDataUri({
         title: book.title,
         author: book.author,
@@ -477,7 +486,7 @@ function generateDemoCatalog() {
 
     const callNumber = `${312 + i}.${10 + (i * 7) % 89} ${8100 + i * 13} ${year - 1911}`;
     const isbn = `978626${String(3100000 + idx * 173).slice(0, 7)}`;
-    const id = 10001 + idx;
+    const id = demoRecordId(idx);
     const inStock = idx % 5 !== 4;
     const holdings = [
       {
@@ -510,7 +519,6 @@ function generateDemoCatalog() {
       id,
       detailPath: `/demo/bib/${id}`,
       officialUrl: "#demo-external",
-      electronicUrl: kindTag === "EBOOK" ? "#demo-external" : "",
       title,
       author,
       publisher,
@@ -534,10 +542,10 @@ function generateDemoCatalog() {
       authorBio: `${author.split(" ")[0]} 長期投入相關教學與技術寫作，出版多部專書與研討論文（示範傳記）。`,
       notes: [`館藏分類號：${callNumber}`, "展示資料僅供介面功能預覽"],
       holdings,
+      availabilityStatus: demoAvailability({ scopes }, availCount),
       availableCount: availCount,
       totalCount: holdings.length,
       holdsCount: availCount === 0 ? 1 : 0,
-      holdable: true,
       coverProxyUrl: makeBookCoverDataUri({
         title,
         author,
@@ -604,115 +612,12 @@ function computeFacets(items) {
   ].filter((group) => group.items.length > 0);
 }
 
-function addDaysIso(isoStr, days) {
-  const dt = new Date(`${isoStr}T12:00:00Z`);
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return dt.toISOString().slice(0, 10);
-}
-
 export function createLibraryMockHandler() {
   const catalog = generateDemoCatalog();
   const byId = new Map(catalog.map((b) => [b.id, b]));
-  const dayMs = 86_400_000;
-  const isoDay = (offset) => new Date(Date.now() + offset * dayMs).toISOString().slice(0, 10);
-
-  let nextCarrelSeq = 920;
-
-  const account = {
-    checkouts: [
-      {
-        id: "loan-101",
-        title: "資料密集型應用系統設計",
-        callNumber: "312.93 8456 113 c.2",
-        renewals: "已續借 0 次（可續借）",
-        dueDate: isoDay(5),
-        renewable: true,
-        renewalCount: 0,
-      },
-      {
-        id: "loan-102",
-        title: "Clean Architecture：無瑕的軟體架構",
-        callNumber: "312.92 8543 112",
-        renewals: "已續借 1 次（可續借）",
-        dueDate: isoDay(9),
-        renewable: true,
-        renewalCount: 1,
-      },
-      {
-        id: "loan-103",
-        title: "The Pragmatic Programmer",
-        callNumber: "312.90 8312 109",
-        renewals: "預約中圖書（不可續借）",
-        dueDate: isoDay(2),
-        renewable: false,
-        renewalCount: 0,
-      },
-    ],
-    holds: [
-      {
-        title: "大型語言模型微調與檢索增強 (RAG)",
-        pickupLibrary: "三民總館取書櫃檯",
-        expiresAt: `保留至 ${isoDay(4)}`,
-        status: "可取書（示範）",
-      },
-    ],
-    fines: [],
-    history: [
-      { title: "Every Layout: Relearn CSS Layout", author: "Heydon Pickering", checkoutDate: isoDay(-35) },
-      { title: "HTTP/2 與現代網路效能", author: "陳致宇 著", checkoutDate: isoDay(-62) },
-      { title: "設計的心理學", author: "Donald Norman", checkoutDate: isoDay(-90) },
-    ],
-  };
-
-  let reservations = [
-    {
-      targetId: "carrel-901",
-      roomNumber: "3",
-      room: "研究小間 10F-3",
-      dateStart: isoDay(2),
-      dateEnd: isoDay(2),
-      dateRange: `${isoDay(2)} ~ ${isoDay(2)}`,
-      timePeriod: "13時-17時",
-      status: "已預約（示範）",
-      canCancel: true,
-    },
-  ];
 
   const getOverview = () => ({
     fetchedAt: new Date().toISOString(),
-    status: "正常（示範）",
-    patron: { maskedId: "S1111****1" },
-    summary: {
-      checkoutsCount: account.checkouts.length,
-      holdsCount: account.holds.length,
-      finesTotal: "NT$0",
-      activeCarrelsCount: reservations.length,
-    },
-    account,
-    carrels: {
-      formDefaults: {
-        role: "學生",
-        department: "資管三甲",
-        phone: "0900-000-123",
-        email: "demo.student@example.edu.tw",
-        altEmail: "backup.demo@example.edu.tw",
-        periods: [
-          { value: "1", label: "整天" },
-          { value: "2", label: "9時-13時" },
-          { value: "3", label: "13時-17時" },
-          { value: "4", label: "17時-21時" },
-        ],
-        rooms: ["1", "2", "3", "4", "5", "6", "7"].map((v) => ({
-          value: v,
-          label: `研究小間10F-${v}`,
-        })),
-        rules: [
-          "研究小間每次至多可預約 4 小時時段（示範規則）。",
-          "預約起始 20 分鐘內需於 10F 櫃檯報到領取門禁感應卡。",
-        ],
-      },
-      reservations,
-    },
     downloads: [
       { title: "EndNote 21 校園授權版（Windows 安裝程式 · 示範）", platform: "Windows", downloadPath: "#demo-download" },
       { title: "EndNote 21 校園授權版（macOS 安裝映像檔 · 示範）", platform: "macOS", downloadPath: "#demo-download" },
@@ -720,8 +625,7 @@ export function createLibraryMockHandler() {
     sectionErrors: {},
   });
 
-  const DEMO_FAV_STORAGE_KEY = "nutc-library-demo-favorites-v1";
-  const DEMO_MYLISTS_STORAGE_KEY = "nutc-library-demo-mylists-v1";
+  const DEMO_FAV_STORAGE_KEY = "nutc-library-demo-favorites-v2";
   const toFavSnapshot = (b) => ({
     id: String(b.id),
     title: b.title || "",
@@ -749,177 +653,8 @@ export function createLibraryMockHandler() {
     } catch {}
   };
 
-  let demoMyLists = (() => {
-    try {
-      const saved = JSON.parse(globalThis.localStorage?.getItem(DEMO_MYLISTS_STORAGE_KEY) || "null");
-      if (saved && Array.isArray(saved.lists)) return saved;
-    } catch {}
-    return {
-      nextSeq: 103,
-      activeListId: "101",
-      lists: [
-        { id: "101", name: "系統架構閱讀清單", isTemp: false, itemIds: [String(catalog[0]?.id || "1"), String(catalog[2]?.id || "3")].filter(Boolean) },
-        { id: "102", name: "推理與文學選書", isTemp: false, itemIds: catalog[1] ? [String(catalog[1].id)] : [] },
-        { id: "0", name: "臨時清單", isTemp: true, itemIds: [] },
-      ],
-    };
-  })();
-  const saveDemoMyLists = () => {
-    try {
-      globalThis.localStorage?.setItem(DEMO_MYLISTS_STORAGE_KEY, JSON.stringify(demoMyLists));
-    } catch {}
-  };
-  const buildDemoMyListsResponse = (requestedListId = "") => {
-    const cleanReq = String(requestedListId || "").trim();
-    const target =
-      demoMyLists.lists.find((l) => l.id === cleanReq) ||
-      demoMyLists.lists.find((l) => l.id === demoMyLists.activeListId) ||
-      demoMyLists.lists[0];
-    demoMyLists.activeListId = target.id;
-    const listItems = target.itemIds
-      .map((id) => byId.get(Number(id)))
-      .filter(Boolean)
-      .map((b) => ({
-        id: String(b.id),
-        title: b.title,
-        author: b.author,
-        publisherYear: b.publisherYear,
-        isbn: b.isbn,
-        callNumber: b.callNumber,
-        campus: b.campus,
-        availableCount: b.availableCount,
-        totalCount: b.totalCount,
-        holdsCount: b.holdsCount,
-        holdable: b.holdable,
-        detailPath: b.detailPath,
-        officialUrl: b.officialUrl,
-        coverProxyUrl: b.coverProxyUrl,
-      }));
-    return {
-      ok: true,
-      activeListId: target.id,
-      activeListName: target.name,
-      canSaveTemp: target.isTemp && listItems.length > 0,
-      canCreateList: true,
-      lists: demoMyLists.lists.map((l) => ({
-        id: l.id,
-        name: l.name,
-        isTemp: Boolean(l.isTemp),
-        active: l.id === target.id,
-        count: l.itemIds.length,
-        canDelete: !l.isTemp,
-      })),
-      availabilityPending: false,
-      items: listItems,
-    };
-  };
-
-  const buildCalendarMonth = (year, month) => {
-    const totalDays = new Date(year, month, 0).getDate();
-    const todayIso = isoDay(0);
-    const days = [];
-    for (let d = 1; d <= totalDays; d++) {
-      const dateKey = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      let baseRooms;
-      if (dateKey < todayIso) {
-        baseRooms = [];
-      } else {
-        baseRooms = ["1", "2", "3", "4", "5", "6", "7"].filter((room) => {
-          const seed = (year * 31 + month * 17 + d * 7 + Number(room) * 5) % 9;
-          return seed !== 0; // Keep most rooms free while showing realistic busy slots
-        });
-        if (d % 11 === 0) baseRooms = []; // Show an occasional fully booked day in legend
-      }
-      const bookedSet = new Set(
-        reservations
-          .filter((r) => dateKey >= r.dateStart && dateKey <= r.dateEnd)
-          .map((r) => String(r.roomNumber)),
-      );
-      const availableRooms = baseRooms.filter((r) => !bookedSet.has(r));
-      days.push({ day: d, dateKey, availableRooms });
-    }
-    return { year, month, days };
-  };
-
   return async (method, url, body) => {
     const p = url.pathname;
-
-    if (p === "/api/library/opac/login" && method === "POST") {
-      return { status: 200, body: { ok: true } };
-    }
-
-    if (p === "/api/library/opac/mylists" && method === "GET") {
-      return { status: 200, body: buildDemoMyListsResponse(url.searchParams.get("listId") || "") };
-    }
-
-    if (p === "/api/library/opac/mylists/lists" && method === "POST") {
-      const name = String(body?.name || "").trim();
-      if (!name) return { status: 400, body: { error: "請輸入清單名稱。" } };
-      const newId = String(demoMyLists.nextSeq++);
-      const tempList = demoMyLists.lists.find((l) => l.isTemp);
-      const seedIds = body?.fromTemp && tempList ? [...tempList.itemIds] : [];
-      if (body?.fromTemp && tempList) tempList.itemIds = [];
-      demoMyLists.lists.splice(Math.max(0, demoMyLists.lists.length - 1), 0, {
-        id: newId,
-        name,
-        isTemp: false,
-        itemIds: seedIds,
-      });
-      demoMyLists.activeListId = newId;
-      saveDemoMyLists();
-      return { status: 200, body: buildDemoMyListsResponse(newId) };
-    }
-
-    const demoListDel = method === "DELETE" && p.match(/^\/api\/library\/opac\/mylists\/lists\/([^/]+)$/);
-    if (demoListDel) {
-      const id = decodeURIComponent(demoListDel[1]);
-      if (id === "0") return { status: 400, body: { error: "臨時清單無法刪除。" } };
-      demoMyLists.lists = demoMyLists.lists.filter((l) => l.id !== id);
-      if (demoMyLists.activeListId === id) {
-        demoMyLists.activeListId = demoMyLists.lists[0]?.id || "0";
-      }
-      saveDemoMyLists();
-      return { status: 200, body: buildDemoMyListsResponse(demoMyLists.activeListId) };
-    }
-
-    if (p === "/api/library/opac/mylists/items" && method === "POST") {
-      const titleId = String(body?.titleId || body?.id || "").trim();
-      const listId = String(body?.listId || demoMyLists.activeListId || "0").trim();
-      const target = demoMyLists.lists.find((l) => l.id === listId) || demoMyLists.lists[0];
-      if (!titleId || !byId.has(Number(titleId))) {
-        return { status: 404, body: { error: "找不到示範館藏條目。" } };
-      }
-      if (!target.itemIds.includes(titleId)) target.itemIds.unshift(titleId);
-      saveDemoMyLists();
-      return { status: 200, body: { ...buildDemoMyListsResponse(target.id), added: [byId.get(Number(titleId)).title] } };
-    }
-
-    if (p === "/api/library/opac/mylists/items/transfer" && method === "POST") {
-      const titleIds = Array.isArray(body?.titleIds) ? body.titleIds.map(String) : [];
-      const fromList = demoMyLists.lists.find((l) => l.id === String(body?.fromListId || "0"));
-      const destList = demoMyLists.lists.find((l) => l.id === String(body?.destListId || ""));
-      if (!fromList || !destList) return { status: 400, body: { error: "清單不存在。" } };
-      for (const tid of titleIds) {
-        if (!destList.itemIds.includes(tid)) destList.itemIds.unshift(tid);
-      }
-      if (String(body?.mode || "").toUpperCase() === "MOVE") {
-        fromList.itemIds = fromList.itemIds.filter((id) => !titleIds.includes(id));
-      }
-      saveDemoMyLists();
-      return { status: 200, body: buildDemoMyListsResponse(fromList.id) };
-    }
-
-    const demoItemDel = method === "DELETE" && p.match(/^\/api\/library\/opac\/mylists\/items\/([^/]+)$/);
-    if (demoItemDel) {
-      const titleId = decodeURIComponent(demoItemDel[1]);
-      const listId = url.searchParams.get("listId") || demoMyLists.activeListId || "0";
-      const target = demoMyLists.lists.find((l) => l.id === listId);
-      if (target) {
-        target.itemIds = target.itemIds.filter((id) => id !== titleId);
-        saveDemoMyLists();
-      }
-      return { status: 200, body: buildDemoMyListsResponse(listId) };
-    }
 
     if (p === "/api/library/overview") {
       return { status: 200, body: getOverview() };
@@ -971,7 +706,6 @@ export function createLibraryMockHandler() {
           if (field === "AUTHOR") return b.author.toLowerCase().includes(q);
           if (field === "SUBJECT") return b.subjects.some((s) => s.toLowerCase().includes(q)) || b.topic[1].toLowerCase().includes(q);
           if (field === "ISBN") return b.isbn.toLowerCase().includes(q);
-          if (field === "BARCODE") return b.holdings.some((h) => h.barcode.toLowerCase().includes(q));
           return `${b.title} ${b.author} ${b.isbn} ${b.subjects.join(" ")} ${b.topic[1]} ${b.publisher}`.toLowerCase().includes(q);
         });
       }
@@ -989,8 +723,8 @@ export function createLibraryMockHandler() {
         });
       }
 
-      if (sort === "PD") filtered.sort((a, b) => b.year - a.year || a.id - b.id);
-      else if (sort === "PA") filtered.sort((a, b) => a.year - b.year || a.id - b.id);
+      if (sort === "PD") filtered.sort((a, b) => b.year - a.year || a.id.localeCompare(b.id));
+      else if (sort === "PA") filtered.sort((a, b) => a.year - b.year || a.id.localeCompare(b.id));
       else if (sort === "TL") filtered.sort((a, b) => a.title.localeCompare(b.title, "zh-Hant"));
       else if (sort === "AT") filtered.sort((a, b) => a.author.localeCompare(b.author, "zh-Hant"));
 
@@ -1013,7 +747,8 @@ export function createLibraryMockHandler() {
           pageSize,
           totalPages,
           totalResults,
-          availabilityPending: false,
+          truncated: false,
+          facetsPending: false,
           facets: computeFacets(filtered.length ? filtered : catalog),
           items: pageItems,
         },
@@ -1021,17 +756,12 @@ export function createLibraryMockHandler() {
     }
 
     if (p === "/api/library/catalog/availability") {
-      const ids = (url.searchParams.get("ids") || "").split(",").map(Number).filter(Boolean);
+      const ids = (url.searchParams.get("ids") || "").split(",").filter(Boolean);
       const items = {};
       for (const id of ids) {
         const b = byId.get(id);
         if (b) {
-          items[String(id)] = {
-            availableCount: b.availableCount,
-            totalCount: b.totalCount,
-            holdsCount: b.holdsCount,
-            holdable: b.holdable,
-          };
+          items[id] = { availabilityStatus: b.availabilityStatus };
         }
       }
       return { status: 200, body: { items } };
@@ -1039,7 +769,7 @@ export function createLibraryMockHandler() {
 
     if (p === "/api/library/catalog/item") {
       const itemPath = url.searchParams.get("path") || "";
-      const id = Number(itemPath.match(/(\d+)/)?.[1]);
+      const id = itemPath.match(/(\d+)/)?.[1];
       const hit = byId.get(id);
       if (!hit) return { status: 404, body: { error: "找不到示範館藏條目。" } };
       return {
@@ -1057,7 +787,7 @@ export function createLibraryMockHandler() {
 
     if (p === "/api/library/catalog/marc") {
       const rawId = url.searchParams.get("id") || url.searchParams.get("path") || "";
-      const id = Number(rawId.match(/(\d+)/)?.[1]);
+      const id = rawId.match(/(\d+)/)?.[1];
       const hit = byId.get(id);
       if (!hit) return { status: 404, body: { error: "找不到示範 MARC 紀錄。" } };
       const entries = [
@@ -1072,7 +802,6 @@ export function createLibraryMockHandler() {
         ...(Array.isArray(hit.subjects)
           ? hit.subjects.map((s) => ({ tag: "650", indicators: " 4", text: s }))
           : []),
-        hit.electronicUrl ? { tag: "856", indicators: "40", text: hit.electronicUrl } : null,
       ].filter(Boolean);
       return {
         status: 200,
@@ -1082,177 +811,6 @@ export function createLibraryMockHandler() {
           entries,
         },
       };
-    }
-
-    if (p === "/api/library/opac/hold/preview") {
-      const rawId = url.searchParams.get("id") || url.searchParams.get("path") || "";
-      const id = Number(rawId.match(/(\d+)/)?.[1]);
-      const hit = byId.get(id);
-      if (!hit) return { status: 404, body: { error: "找不到示範館藏條目。" } };
-      return {
-        status: 200,
-        body: {
-          titleId: String(hit.id),
-          holdUrl: "",
-          submitArg: "1",
-          errorMessage: "",
-          loginRequired: false,
-          holdable: true,
-          items: [
-            {
-              holdId: `SD_ILS:${hit.id}`,
-              title: hit.title,
-              pickupOptions: [
-                { value: "SM", label: "臺中科技大學 - 三民總館", selected: true },
-                { value: "MS", label: "臺中科技大學 - 民生分館", selected: false },
-              ],
-              volumeOptions: hit.callNumber
-                ? [{ value: hit.callNumber, label: hit.callNumber, selected: true }]
-                : [],
-              hasMessageCell: false,
-              itemId: "",
-            },
-          ],
-        },
-      };
-    }
-
-    if (p === "/api/library/opac/hold" && method === "POST") {
-      const rawId = String(body?.titleId || body?.path || "");
-      const id = Number(rawId.match(/(\d+)/)?.[1]);
-      const hit = byId.get(id);
-      if (!hit) return { status: 404, body: { error: "找不到示範館藏條目。" } };
-      const pickupLabel =
-        body?.pickupLibrary === "MS"
-          ? "臺中科技大學 - 民生分館"
-          : "臺中科技大學 - 三民總館";
-      const already = account.holds.some((h) => h.title === hit.title);
-      if (!already) {
-        account.holds.unshift({
-          id: `demo-hold-${hit.id}`,
-          title: hit.title,
-          author: hit.author,
-          pickupLibrary: pickupLabel,
-          status: "排隊中",
-          queuePosition: hit.holdsCount + 1,
-          expiresAt: `保留至 ${isoDay(30)}`,
-        });
-        hit.holdsCount += 1;
-      }
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          titleId: String(hit.id),
-          pickupLibrary: String(body?.pickupLibrary || "SM"),
-          volume: String(body?.volume || ""),
-          message: `示範模式：已送出「${hit.title}」預約申請（取書館：${pickupLabel}）。`,
-          messages: [`示範模式：已送出「${hit.title}」預約申請（取書館：${pickupLabel}）。`],
-        },
-      };
-    }
-
-    if (p === "/api/library/opac/renew" && method === "POST") {
-      const itemIds = new Set(Array.isArray(body?.itemIds) ? body.itemIds : []);
-      let renewed = 0;
-      for (const loan of account.checkouts) {
-        if (!itemIds.has(loan.id) || !loan.renewable) continue;
-        loan.dueDate = addDaysIso(loan.dueDate, 14);
-        loan.renewalCount += 1;
-        loan.renewals = `已續借 ${loan.renewalCount} 次（示範到期延後 14 天）`;
-        renewed += 1;
-      }
-      return {
-        status: 200,
-        body: {
-          message: renewed ? `示範模式：已為 ${renewed} 筆借閱延長 14 天到期日。` : "未選取可續借項目。",
-        },
-      };
-    }
-
-    if (p === "/api/library/rooms/carrel/availability") {
-      const now = new Date();
-      const year = Number(url.searchParams.get("year")) || now.getFullYear();
-      const month = Number(url.searchParams.get("month")) || now.getMonth() + 1;
-      return { status: 200, body: buildCalendarMonth(year, month) };
-    }
-
-    if (p === "/api/library/rooms/carrel/book" && method === "POST") {
-      const role = String(body?.role || "學生").trim();
-      const department = String(body?.department || "").trim();
-      const phone = String(body?.phone || "").trim();
-      const altEmail = String(body?.altEmail || "").trim();
-      const timePeriod = String(body?.timePeriod || "2").trim();
-      const room = String(body?.room || "1").trim();
-      const dateStart = String(body?.dateStart || isoDay(1)).trim();
-      const dateEnd = String(body?.dateEnd || dateStart).trim();
-
-      if (!["專任教師", "研究生", "學生"].includes(role)) {
-        return { status: 400, body: { error: "請選擇有效的身份別。" } };
-      }
-      if (!department || !phone || !altEmail) {
-        return { status: 400, body: { error: "請填寫所屬單位、聯絡電話與備用電子郵件。" } };
-      }
-      if (!["1", "2", "3", "4"].includes(timePeriod)) {
-        return { status: 400, body: { error: "請選擇有效的借用時段。" } };
-      }
-      if (!["1", "2", "3", "4", "5", "6", "7"].includes(room)) {
-        return { status: 400, body: { error: "請選擇有效的研究小間編號 (10F-1–10F-7)。" } };
-      }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStart) || !/^\d{4}-\d{2}-\d{2}$/.test(dateEnd) || dateEnd < dateStart) {
-        return { status: 400, body: { error: "借用起始與結束日期不正確。" } };
-      }
-      const startDate = new Date(`${dateStart}T00:00:00Z`);
-      const endDate = new Date(`${dateEnd}T00:00:00Z`);
-      const days = Math.round((endDate - startDate) / 86_400_000) + 1;
-      if (!Number.isFinite(days) || days < 1 || days > 62) {
-        return { status: 400, body: { error: "借用天數超出上限。" } };
-      }
-      const todayIso = isoDay(0);
-      if (dateStart < todayIso) {
-        return { status: 400, body: { error: "無法預約過去的日期。" } };
-      }
-
-      const monthCache = new Map();
-      const getMonth = (year, month) => {
-        const key = `${year}-${month}`;
-        if (!monthCache.has(key)) monthCache.set(key, buildCalendarMonth(year, month));
-        return monthCache.get(key);
-      };
-      for (let i = 0; i < days; i++) {
-        const cur = new Date(startDate.getTime() + i * 86_400_000);
-        const key = cur.toISOString().slice(0, 10);
-        const cal = getMonth(cur.getUTCFullYear(), cur.getUTCMonth() + 1);
-        const dayEntry = cal.days.find((entry) => entry.dateKey === key);
-        if (!dayEntry || dayEntry.availableRooms.length === 0) {
-          return { status: 400, body: { error: `所選日期（${key}）研究小間已全部預約，無法送出。` } };
-        }
-        if (!dayEntry.availableRooms.includes(room)) {
-          return { status: 400, body: { error: `研究小間 10F-${room} 於 ${key} 已被預約，請改選其他小間或日期。` } };
-        }
-      }
-
-      const periodLabels = { "1": "整天", "2": "9時-13時", "3": "13時-17時", "4": "17時-21時" };
-      const periodLabel = periodLabels[timePeriod] || "9時-13時";
-      const created = {
-        targetId: `carrel-${++nextCarrelSeq}`,
-        roomNumber: room,
-        room: `研究小間 10F-${room}`,
-        dateStart,
-        dateEnd,
-        dateRange: `${dateStart} ~ ${dateEnd}`,
-        timePeriod: periodLabel,
-        status: "已預約（示範）",
-        canCancel: true,
-      };
-      reservations = [created, ...reservations];
-      return { status: 200, body: { message: `示範模式：已完成 研究小間 10F-${room}（${dateStart} ${periodLabel}）預約。` } };
-    }
-
-    if (p === "/api/library/rooms/carrel/cancel" && method === "POST") {
-      const id = String(body?.targetId || "");
-      reservations = reservations.filter((r) => r.targetId !== id);
-      return { status: 200, body: { ok: true } };
     }
 
     if (p === "/api/library/databases") {
