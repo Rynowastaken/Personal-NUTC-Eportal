@@ -231,7 +231,7 @@ export function initDemoHub({ hub, fontUrl, apiHandler }) {
       const rawHref = link.getAttribute("href") || "";
       if (rawHref.startsWith("blob:")) return;
 
-      if (rawHref === "#demo-download" || rawHref.includes("/uploads/reference/")) {
+      if (/^\/api\/library\/downloads\//.test(rawHref) || rawHref.includes("/uploads/reference/")) {
         event.preventDefault();
         event.stopImmediatePropagation();
         showToast("示範模式：已模擬下載檔案（未連線校方伺服器）。");

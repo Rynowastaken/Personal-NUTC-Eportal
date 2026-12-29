@@ -1057,12 +1057,11 @@ test("server-login UI exposes busy wait card and handles attached: true and EPOR
 });
 
 test("portal UI scripts handle EPORTAL_PROFILE_BUSY with attach-to-login or auto-retry instead of raw English dead-ends", async () => {
-  const [launchJs, appJs, aisJs, tronclassJs, libraryJs] = await Promise.all([
+  const [launchJs, appJs, aisJs, tronclassJs] = await Promise.all([
     fs.readFile(new URL("../public/launch.js", import.meta.url), "utf8"),
     fs.readFile(new URL("../public/app.js", import.meta.url), "utf8"),
     fs.readFile(new URL("../public/ais.js", import.meta.url), "utf8"),
     fs.readFile(new URL("../public/tronclass.js", import.meta.url), "utf8"),
-    fs.readFile(new URL("../public/library.js", import.meta.url), "utf8"),
   ]);
 
   const rawEnglish = /The persistent ePortal browser profile is currently in use\./;
@@ -1092,12 +1091,6 @@ test("portal UI scripts handle EPORTAL_PROFILE_BUSY with attach-to-login or auto
   assert.match(tronclassJs, /busyReason === "login-bridge"/);
   assert.match(tronclassJs, /MAX_BUSY_AUTO_RETRIES/);
   assert.doesNotMatch(tronclassJs, rawEnglish);
-
-  // library.js: handles EPORTAL_PROFILE_BUSY with attach-to-login or bounded auto-retry
-  assert.match(libraryJs, /error\?\.code === "EPORTAL_PROFILE_BUSY"/);
-  assert.match(libraryJs, /busyReason === "login-bridge"/);
-  assert.match(libraryJs, /MAX_BUSY_AUTO_RETRIES/);
-  assert.doesNotMatch(libraryJs, rawEnglish);
 });
 
 // ============================================================================

@@ -10,7 +10,7 @@ It never touches the ePortal login handler, real AIS/TronClass/Library records, 
 | Timetable, program & absences | Sample day/evening/weekend classes, Taiwan-local dates, attendance counts/filters |
 | AIS Student Hub (`ais.html`) | Overview KPIs, clickable week schedule & full 9-week syllabus, multi-semester grades & 4-year checklist, absences, paginated announcements, and privacy reveal toggle powered by fictional student fixtures |
 | TronClass Hub (`tronclass.html`) | Ongoing/past courses, upcoming todos, lecture materials, graded quiz review, interactive practice exam taking with live mock grading, and simulated **問 AI 這題** explanations + follow-ups |
-| Library Hub (`library.html`) | 48 sample books with inline SVG covers, browse-all catalog with scope/facet tags/sort/page-jump counter, enriched book details modal, a saved-books list, sample loans and holds, and database directory |
+| Library Hub (`library.html`) | 48 sample books with inline SVG covers, browse-all catalog with scope/facet tags/sort/page-jump counter, enriched book details modal, a saved-books list, sample loans and holds (renew, cancel, place), room calendars and bookings, and database directory |
 | Hitokoto quotes | Opt-in public API, locally bundled OpenCC, browser translator fallback |
 | University login, SSO, real credentials | Not included; outbound classic/SSO anchors are intercepted cleanly with a demo toast |
 

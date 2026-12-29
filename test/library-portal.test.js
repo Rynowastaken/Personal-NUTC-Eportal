@@ -5,14 +5,12 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-// Isolate library session/cache files from live `data/` and never launch
-// real Chromium against `.eportal-profile/` when tests run on a server checkout.
+// Keep the test caches out of the live `data/` folder.
 const TEST_LIBRARY_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "nutc-lib-test-"));
 process.env.LIBRARY_DATA_DIR = TEST_LIBRARY_DATA_DIR;
 
 const {
-  __setHandoffProviderForTests,
-  clearLibrarySession,
+  __clearLibraryCachesForTests,
   fetchBookEnrichment,
   fetchLibraryCover,
   getLibraryCatalogAvailability,
@@ -25,15 +23,7 @@ const {
 import { MODULES, moduleById, publicModules } from "../src/eportal.js";
 import { DashboardPreferenceStore } from "../src/dashboard-preferences.js";
 
-__setHandoffProviderForTests(async () => {
-  const err = new Error("Server ePortal 登入工作階段已過期，請重新登入。");
-  err.code = "EPORTAL_LOGIN_REQUIRED";
-  err.statusCode = 401;
-  throw err;
-});
-
 test.after(() => {
-  __setHandoffProviderForTests(null);
   rmSync(TEST_LIBRARY_DATA_DIR, { recursive: true, force: true });
 });
 
@@ -82,15 +72,11 @@ test("isAllowedCoverUrl permits only safe HTTPS cover CDN/catalog hosts", () => 
   assert.equal(isAllowedCoverUrl("not-a-url"), false);
 });
 
-test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover, download, and open routes", async () => {
+test("handleLibraryRequest dispatches catalog, MARC, databases, cover, saved-list, and open routes", async () => {
   const handlers = makeHandlers();
   const seen = [];
 
   const deps = {
-    overviewFn: async ({ force }) => {
-      seen.push(["overview", force]);
-      return { downloads: [] };
-    },
     searchCatalogFn: async (opts) => {
       seen.push(["search", opts]);
       return { items: [] };
@@ -102,16 +88,12 @@ test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover,
     catalogItemFn: async (path) => ({ title: "Demo Book", detailPath: path }),
     marcFn: async (id) => ({ titleId: id, entries: [{ tag: "245", indicators: "10", text: "測試書" }] }),
     databasesFn: async (opts) => ({ count: 0, items: [], opts }),
+    schoolFavoritesFn: async () => ({ items: [{ id: "991004226549710126" }], skipped: 1 }),
     coverFn: async () => ({
       contentType: "image/jpeg",
       buffer: Buffer.from([1, 2, 3]),
     }),
-    downloadFn: async (fid) => ({
-      contentType: "application/octet-stream",
-      filename: `EndNote_${fid}.exe`,
-      buffer: Buffer.from("EXE"),
-    }),
-    openTargetFn: async (key) => `https://library.nutc.edu.tw/sso/target/${key}`,
+    openTargetFn: async (key) => `https://school.example/${key}`,
   };
 
   // Unmatched path returns false
@@ -125,23 +107,6 @@ test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover,
       deps,
     );
     assert.equal(handled, false);
-  }
-
-  // GET /api/library/overview?refresh=1
-  {
-    const res = makeMockRes();
-    assert.equal(
-      await handleLibraryRequest(
-        { method: "GET" },
-        res,
-        new URL("http://localhost/api/library/overview?refresh=1"),
-        handlers,
-        deps,
-      ),
-      true,
-    );
-    assert.equal(res.statusCode, 200);
-    assert.deepEqual(seen[0], ["overview", true]);
   }
 
   // GET /api/library/catalog/search (empty browse-all + sort + repeated tags)
@@ -161,7 +126,7 @@ test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover,
       deps,
     );
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(seen[1], [
+    assert.deepEqual(seen[0], [
       "search",
       {
         q: "",
@@ -190,17 +155,36 @@ test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover,
     assert.equal(JSON.parse(res.body).entries[0].text, "測試書");
   }
 
-  // Loans, holds, lists and rooms moved to the school's own pages.
+  // The old system's routes are gone; the login pages are handled by their own modules.
   for (const [method, path] of [
+    ["GET", "/api/library/overview"],
     ["POST", "/api/library/opac/login"],
-    ["GET", "/api/library/opac/mylists"],
     ["POST", "/api/library/opac/hold"],
-    ["POST", "/api/library/opac/renew"],
-    ["GET", "/api/library/rooms/carrel/availability"],
-    ["POST", "/api/library/rooms/carrel/book"],
+    ["GET", "/api/library/rooms/calendar"],
+    ["GET", "/api/library/downloads/101"],
   ]) {
     const url = new URL(`http://localhost${path}`);
     assert.equal(await handleLibraryRequest({ method }, makeMockRes(), url, handlers, deps), false);
+  }
+
+  // Databases and the school's saved list
+  {
+    const res = makeMockRes();
+    const url = new URL("http://localhost/api/library/databases");
+    url.searchParams.set("q", "ieee");
+    url.searchParams.set("category", "英文");
+    await handleLibraryRequest({ method: "GET" }, res, url, handlers, deps);
+    assert.deepEqual(JSON.parse(res.body).opts, { q: "ieee", category: "英文" });
+
+    const saved = makeMockRes();
+    await handleLibraryRequest(
+      { method: "GET" },
+      saved,
+      new URL("http://localhost/api/library/favorites/school"),
+      handlers,
+      deps,
+    );
+    assert.deepEqual(JSON.parse(saved.body), { items: [{ id: "991004226549710126" }], skipped: 1 });
   }
 
   // GET /api/library/catalog/availability?ids=991004226549710126,991004256499710126
@@ -241,22 +225,7 @@ test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover,
     assert.equal(res.headers["cache-control"], "private, max-age=3600");
   }
 
-  // GET /api/library/downloads/:fid sets attachment disposition
-  {
-    const res = makeMockRes();
-    await handleLibraryRequest(
-      { method: "GET" },
-      res,
-      new URL("http://localhost/api/library/downloads/101"),
-      handlers,
-      deps,
-    );
-    assert.equal(res.statusCode, 200);
-    assert.match(res.headers["content-disposition"], /attachment; filename\*=UTF-8''EndNote_101\.exe/);
-    assert.equal(res.headers["cache-control"], "no-store, private");
-  }
-
-  // GET /library/open/:key issues 302 redirect and maps EPORTAL_LOGIN_REQUIRED to /server-login/
+  // GET /library/open/:key redirects without telling the school where the visitor came from
   {
     const res = makeMockRes();
     await handleLibraryRequest(
@@ -267,51 +236,33 @@ test("handleLibraryRequest dispatches overview, catalog, MARC, databases, cover,
       deps,
     );
     assert.equal(res.statusCode, 302);
-    assert.equal(res.headers.location, "https://library.nutc.edu.tw/sso/target/recommend");
+    assert.equal(res.headers.location, "https://school.example/recommend");
     assert.equal(res.headers["referrer-policy"], "no-referrer");
-
-    const loginRes = makeMockRes();
-    await handleLibraryRequest(
-      { method: "GET" },
-      loginRes,
-      new URL("http://localhost/library/open/recommend"),
-      handlers,
-      {
-        openTargetFn: async () => {
-          const err = new Error("Login needed");
-          err.code = "EPORTAL_LOGIN_REQUIRED";
-          throw err;
-        },
-      },
-    );
-    assert.equal(loginRes.statusCode, 302);
-    assert.equal(loginRes.headers.location, "/server-login/?force=1&next=%2Flibrary");
   }
 
-  // API error mapping preserves EPORTAL_LOGIN_REQUIRED -> 401 and EPORTAL_PROFILE_BUSY -> 409
-  for (const [code, expectedStatus] of [
-    ["EPORTAL_LOGIN_REQUIRED", 401],
-    ["EPORTAL_PROFILE_BUSY", 409],
-  ]) {
+  // Failures keep their status and code
+  {
     const res = makeMockRes();
     await handleLibraryRequest(
       { method: "GET" },
       res,
-      new URL("http://localhost/api/library/overview"),
+      new URL("http://localhost/api/library/favorites/school"),
       handlers,
       {
-        overviewFn: async () => {
-          const err = new Error("Auth/busy");
-          err.code = code;
-          throw err;
+        schoolFavoritesFn: async () => {
+          throw Object.assign(new Error("請先連接"), {
+            code: "LIBRARY_ACCOUNT_NOT_CONNECTED",
+            statusCode: 409,
+          });
         },
       },
     );
-    assert.equal(res.statusCode, expectedStatus);
+    assert.equal(res.statusCode, 409);
+    assert.equal(JSON.parse(res.body).code, "LIBRARY_ACCOUNT_NOT_CONNECTED");
   }
 });
 
-test("library module, server routing, CSP, logout cleanup, and frontend safety invariants hold", async () => {
+test("library module, server routing, CSP, and frontend safety invariants hold", async () => {
   const mod = moduleById("library");
   assert.ok(mod);
   assert.equal(mod.appPath, "/library");
@@ -325,12 +276,8 @@ test("library module, server routing, CSP, logout cleanup, and frontend safety i
     read("../public/library.js"),
   ]);
 
-  assert.match(
-    server,
-    /import\s*\{[\s\S]*clearLibrarySession[\s\S]*handleLibraryRequest[\s\S]*\}\s*from\s*"\.\/src\/library-portal\.js"/,
-  );
-  assert.match(server, /warmLibraryCatalog\(\)/);
-  assert.match(server, /await clearLibrarySession\(\)/);
+  assert.match(server, /handleLibrarySiteRequest\(req, res, url/);
+  assert.match(server, /void warmLibraryWorkspace\(\);/);
   assert.match(server, /url\.pathname === "\/library" \|\| url\.pathname\.startsWith\("\/library\/"\)/);
   assert.match(server, /serveStatic\(req, res, "\/library\.html"\)/);
   assert.match(libraryHtml, /<script src="\/library\.js"><\/script>/);
@@ -655,7 +602,7 @@ test("library hub uses custom accessible glass listboxes instead of native selec
 test("fetchLibraryCover throttles cdnec.sanmin.com.tw, reuses cookies, retries timeouts, and supports ETag 304", async () => {
   const realFetch = globalThis.fetch;
   const fakeJpeg = Buffer.alloc(720, 0xcd);
-  await clearLibrarySession();
+  __clearLibraryCachesForTests();
 
   try {
     let activeSanmin = 0;
@@ -720,7 +667,7 @@ test("fetchLibraryCover throttles cdnec.sanmin.com.tw, reuses cookies, retries t
     assert.equal(res304.headers["cache-control"], "private, max-age=3600");
   } finally {
     globalThis.fetch = realFetch;
-    await clearLibrarySession();
+    __clearLibraryCachesForTests();
   }
 });
 
@@ -747,7 +694,7 @@ test("library catalog supports separate list and icon cover-grid views", async (
 test("prefetchCatalogCovers preserves proxy url from normalized items for exact cacheKey hits", async () => {
   const realFetch = globalThis.fetch;
   const fakeJpeg = Buffer.alloc(680, 0xef);
-  await clearLibrarySession();
+  __clearLibraryCachesForTests();
 
   try {
     let fetchCount = 0;
@@ -776,7 +723,7 @@ test("prefetchCatalogCovers preserves proxy url from normalized items for exact 
     assert.equal(fetchCount, 1);
   } finally {
     globalThis.fetch = realFetch;
-    await clearLibrarySession();
+    __clearLibraryCachesForTests();
   }
 });
 
@@ -933,7 +880,7 @@ test("library workspace preloading wires server warmup and client snapshot/detai
 test("fetchLibraryCover resolves Japanese ISBNs via Kinokuniya/NDL and title-matches Sanmin fallback", async () => {
   const realFetch = globalThis.fetch;
   const fakeJpeg = Buffer.alloc(720, 0xcd);
-  await clearLibrarySession();
+  __clearLibraryCachesForTests();
 
   try {
     // 1. Japanese 9784... ISBN hits Kinokuniya CDN using deterministic ISBN-10 conversion (9784062632577 -> 4062632578)
@@ -957,7 +904,7 @@ test("fetchLibraryCover resolves Japanese ISBNs via Kinokuniya/NDL and title-mat
     );
 
     // 2. When ISBN misses all CDNs, title fallback picks matched Sanmin cover while skipping mismatched titles
-    await clearLibrarySession();
+    __clearLibraryCachesForTests();
     globalThis.fetch = async (input) => {
       const u = String(input);
       if (u.startsWith("https://www.sanmin.com.tw/search/index/?ct=K")) {
@@ -989,7 +936,7 @@ test("fetchLibraryCover resolves Japanese ISBNs via Kinokuniya/NDL and title-mat
     assert.equal(titleHit.buffer.length, 720);
   } finally {
     globalThis.fetch = realFetch;
-    await clearLibrarySession();
+    __clearLibraryCachesForTests();
   }
 });
 

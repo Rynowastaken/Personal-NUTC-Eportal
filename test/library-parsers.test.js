@@ -10,9 +10,6 @@ import {
   normalizeIsbn,
   sanminCoverUrlFromIsbn,
   parseSanminProductDetail,
-  parseLibraryPortalLinks,
-  parseEndnoteDownloads,
-  parseDatabasesList,
 } from "../src/library-parsers.js";
 
 test("decodeHtmlEntities and stripHtml safely normalize library HTML fragments", () => {
@@ -21,80 +18,6 @@ test("decodeHtmlEntities and stripHtml safely normalize library HTML fragments",
     stripHtml('<p>Hello<script>alert(1)</script><style>.x{}</style><br>World &amp; <b>All</b></p>'),
     "Hello World & All",
   );
-});
-
-test("parseLibraryPortalLinks extracts SSO destinations and drops javascript URLs", () => {
-  const html = `
-    <a href="javascript:void(0)">館藏查詢、圖書預約</a>
-    <a href="https://ntit.ent.sirsidynix.net/custom/web/decryptuid.html?u=abc">館藏查詢、圖書預約</a>
-    <a href="CheckSSO.aspx?url=OrderRoom2.aspx">預約研究小間</a>
-    <a href="CheckSSO.aspx?url=CancelRoom2.aspx">研究小間預約紀錄</a>
-    <a href="CheckSSO.aspx?url=OrderRoom1.aspx">預約團體討論室</a>
-    <a href="CheckSSO.aspx?url=OrderRoom.aspx">預約團體放映室</a>
-    <a href="OrderRoom.aspx?t=t">預約新生利用教育</a>
-    <a href="https://brs.nutc.edu.tw/recommend">書刊推薦</a>
-    <a href="activeacc2.aspx">讀者權益聲明</a>
-    <a href="resetPIN.aspx">重設館藏查詢密碼</a>
-    <a href="/database/search/indexDB.asp">資料庫</a>
-    <a href="https://example.serialssolutions.com/ejournals">電子期刊</a>
-    <a href="dslist.aspx">Endnote 下載</a>
-  `;
-  const links = parseLibraryPortalLinks(html);
-  assert.equal(links.opac, "https://ntit.ent.sirsidynix.net/custom/web/decryptuid.html?u=abc");
-  assert.equal(links.carrel, "https://library.nutc.edu.tw/sso/CheckSSO.aspx?url=OrderRoom2.aspx");
-  assert.equal(links.carrelCancel, "https://library.nutc.edu.tw/sso/CheckSSO.aspx?url=CancelRoom2.aspx");
-  assert.equal(links.groupDiscuss, "https://library.nutc.edu.tw/sso/CheckSSO.aspx?url=OrderRoom1.aspx");
-  assert.equal(links.groupScreening, "https://library.nutc.edu.tw/sso/CheckSSO.aspx?url=OrderRoom.aspx");
-  assert.equal(links.orientation, "https://library.nutc.edu.tw/sso/OrderRoom.aspx?t=t");
-  assert.equal(links.recommend, "https://brs.nutc.edu.tw/recommend");
-  assert.equal(links.patronRights, "https://library.nutc.edu.tw/sso/activeacc2.aspx");
-  assert.equal(links.resetPin, "https://library.nutc.edu.tw/sso/resetPIN.aspx");
-  assert.equal(links.databases, "https://library.nutc.edu.tw/database/search/indexDB.asp");
-  assert.equal(links.ejournals, "https://example.serialssolutions.com/ejournals");
-  assert.equal(links.endnote, "https://library.nutc.edu.tw/sso/dslist.aspx");
-});
-
-test("parseEndnoteDownloads extracts unique installers and infers platform", () => {
-  const html = `
-    <a href="dlfile.aspx?fid=101&amp;fk=abc1">EndNote 21 WIN 安裝檔</a>
-    <a href="dlfile.aspx?fid=102&amp;fk=abc2">EndNote 21 MAC dmg</a>
-    <a href="dlfile.aspx?fid=101&amp;fk=dup">Duplicate</a>
-    <a href="dlfile.aspx?fid=103&amp;fk=abc3">中文書目格式 Style 包</a>
-  `;
-  const list = parseEndnoteDownloads(html);
-  assert.deepEqual(list, [
-    { fid: "101", fk: "abc1", title: "EndNote 21 WIN 安裝檔", platform: "Windows" },
-    { fid: "102", fk: "abc2", title: "EndNote 21 MAC dmg", platform: "macOS" },
-    { fid: "103", fk: "abc3", title: "中文書目格式 Style 包", platform: "其他" },
-  ]);
-});
-
-test("parseDatabasesList extracts rows from DatabasesList.asp", () => {
-  const html = `
-    <table>
-      <tr class="dataresult">
-        <td><a href="https://ieeexplore.ieee.org/">IEEE Xplore (IEL)</a></td>
-        <td>網域內 / 校外連線</td>
-        <td>收錄電機電子與資訊期刊、會議論文集。</td>
-        <td><a href="guides/ieee.pdf">使用手冊</a></td>
-        <td>2027/12/31</td>
-        <td><a href="Detail.asp?Item=DB42">詳細</a></td>
-      </tr>
-    </table>
-  `;
-  const rows = parseDatabasesList(html);
-  assert.deepEqual(rows, [
-    {
-      id: "DB42",
-      name: "IEEE Xplore (IEL)",
-      url: "https://ieeexplore.ieee.org/",
-      accessType: "網域內 / 校外連線",
-      description: "收錄電機電子與資訊期刊、會議論文集。",
-      guideUrl: "https://library.nutc.edu.tw/database/search/guides/ieee.pdf",
-      expiry: "2027/12/31",
-      detailUrl: "https://library.nutc.edu.tw/database/search/Detail.asp?Item=DB42",
-    },
-  ]);
 });
 
 test("normalizeIsbn and sanminCoverUrlFromIsbn validate and format ISBNs", () => {
@@ -150,18 +73,6 @@ test("cleanAuthorText and cleanBookDescription clean MARC noise", () => {
   assert.equal(
     cleanBookDescription("\"'「從現在起，要請各位賭命參加遊戲」\n\n故事開始。\n\n\""),
     "「從現在起，要請各位賭命參加遊戲」\n\n故事開始。",
-  );
-});
-
-test("parseLibraryPortalLinks ignores commented-out maintain.html and resolves decryptuid2.jsp", () => {
-  const html = `
-    <!-- <a href="maintain.html">館藏查詢、圖書預約、個人借閱查詢</a> -->
-    <a href="http://lib1.nutc.edu.tw:8080/ntit/decryptuid2.jsp?user_id=586159">館藏查詢、圖書預約、個人借閱查詢</a>
-  `;
-  const links = parseLibraryPortalLinks(html, "https://library.nutc.edu.tw/sso/default2.aspx");
-  assert.equal(
-    links.opac,
-    "http://lib1.nutc.edu.tw:8080/ntit/decryptuid2.jsp?user_id=586159",
   );
 });
 

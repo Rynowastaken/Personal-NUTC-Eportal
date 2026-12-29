@@ -30,7 +30,7 @@ test("a running login is recognised from the bridge, the lock owner, or the erro
 });
 
 test("every route family shares the one busy payload", async () => {
-  for (const file of ["server.js", "src/library-portal.js", "src/tronclass.js"]) {
+  for (const file of ["server.js", "src/tronclass.js"]) {
     const source = await read(file);
     assert.match(source, /import \{ buildProfileBusyPayload \} from "\.\/(?:src\/)?profile-busy\.js";/);
     assert.doesNotMatch(source, /retryAfterMs: 3000/);

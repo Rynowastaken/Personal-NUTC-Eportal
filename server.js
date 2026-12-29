@@ -54,13 +54,11 @@ import {
   keepTronclassSessionAlive,
 } from "./src/tronclass.js";
 import {
-  clearLibrarySession,
   handleLibraryRequest,
-  keepLibrarySessionAlive,
-  warmLibraryCatalog,
   warmLibraryWorkspace,
 } from "./src/library-portal.js";
 import { handleLibraryAccountRequest, shutdownLibraryAccount } from "./src/library-account.js";
+import { handleLibrarySiteRequest } from "./src/library-site.js";
 import {
   assetCacheControl,
   stampHtmlAssetRevision,
@@ -1229,7 +1227,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (await handleLibraryAccountRequest(req, res, url, { sendJson, sendError, readJsonBody })) {
+    if (
+      (await handleLibraryAccountRequest(req, res, url, { sendJson, sendError, readJsonBody })) ||
+      (await handleLibrarySiteRequest(req, res, url, { sendJson, sendError, readJsonBody }))
+    ) {
       return;
     }
 
@@ -1251,7 +1252,6 @@ const server = http.createServer(async (req, res) => {
         clearActivityRelaySessions();
         clearAisCaches();
         await clearTronclassSession();
-        await clearLibrarySession();
         sendJson(res, 200, result);
       } catch (error) {
         if (error?.code === "EPORTAL_PROFILE_BUSY") {
@@ -1299,9 +1299,6 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/login-bridge/state") {
       try {
         const state = await getLoginBridgeState(bearerToken(req));
-        if (state?.complete === true) {
-          void warmLibraryWorkspace({ bootstrapFromPortal: true }).catch(() => {});
-        }
         sendJson(res, 200, state);
       } catch (error) {
         if (handleBridgeError(res, error)) return;
@@ -1314,9 +1311,6 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = await readJsonBody(req, 32 * 1024);
         const result = await applyLoginBridgeAction(bearerToken(req), body);
-        if (result?.complete === true) {
-          void warmLibraryWorkspace({ bootstrapFromPortal: true }).catch(() => {});
-        }
         sendJson(res, 200, result);
       } catch (error) {
         if (handleBridgeError(res, error)) return;
@@ -1796,11 +1790,7 @@ await Promise.all([
 const keepalive = startPortalKeepalive({
   intervalMinutes: keepaliveMinutes,
   onTick: async (status) => {
-    const eportalValid = Boolean(status?.valid);
-    await Promise.allSettled([
-      keepLibrarySessionAlive({ eportalValid }),
-      keepTronclassSessionAlive({ eportalValid }),
-    ]);
+    await keepTronclassSessionAlive({ eportalValid: Boolean(status?.valid) }).catch(() => {});
   },
 });
 
@@ -1834,7 +1824,7 @@ server.listen(port, host, () => {
       ? `ePortal keepalive: every ${keepalive.intervalMinutes} minute(s).`
       : "ePortal keepalive: disabled.",
   );
-  void warmLibraryCatalog().then(() => warmLibraryWorkspace()).catch(() => {});
+  void warmLibraryWorkspace();
 });
 
 let shuttingDown = false;

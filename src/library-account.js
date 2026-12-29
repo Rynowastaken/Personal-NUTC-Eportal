@@ -1,4 +1,4 @@
-// The owner's own library account: loans, holds, fines and notices.
+// The owner's own library account: loans, holds, fines, notices, renewals and holds.
 //
 // The school's catalog signs patrons in through Microsoft 365. That login lives in
 // its own Chromium profile, away from the ePortal one, because it can also reach
@@ -6,7 +6,11 @@
 // out a pass that lasts about a day and is kept in memory only.
 //
 // Passwords and verification codes are typed straight into Microsoft's page and are
-// never stored or logged. Everything here is read-only.
+// never stored or logged. The same saved login also opens the school's room and download
+// pages (see library-site.js).
+//
+// Renewing, cancelling and placing holds are sent once and never repeated: when the school
+// does not answer, the caller is told the result is unknown.
 
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
@@ -28,7 +32,9 @@ const MARKER_FILE = "nutc-library-account.json";
 
 const PRIMO_HOST = new URL(PRIMO_ORIGIN).hostname;
 const MICROSOFT_LOGIN_HOST = "login.microsoftonline.com";
-const ACCOUNT_API = `${PRIMO_ORIGIN}/primaws/rest/priv/myaccount`;
+const PRIMO_API = `${PRIMO_ORIGIN}/primaws/rest`;
+const ACCOUNT_API = `${PRIMO_API}/priv/myaccount`;
+const TITLE_SERVICES_PATH = "/primaws/rest/priv/ILSServices/titleServices/";
 const ACCOUNT_PAGE = `${PRIMO_ORIGIN}/nde/account/overview?vid=${encodeURIComponent(PRIMO_VIEW)}&lang=zh-tw`;
 
 export const LIBRARY_LOGIN_URL = `${PRIMO_ORIGIN}/primaws/suprimaExtLogin?${new URLSearchParams({
@@ -41,6 +47,11 @@ export const LIBRARY_LOGIN_URL = `${PRIMO_ORIGIN}/primaws/suprimaExtLogin?${new 
   lang: "zh-tw",
   isSilent: "false",
 })}`;
+
+export const LIBRARY_SITE_ORIGIN = "https://libap.nutc.edu.tw";
+export const LIBRARY_SITE_BASE = "/OrderRoom2026/";
+// Each service has its own sign-in, and signing in to one ends the other's session.
+const SITE_SERVICES = { space: "SpaceMenu.aspx", endnote: "dslist.aspx" };
 
 const LOGIN_TTL_MS = 10 * 60_000;
 const LOGIN_IDLE_MS = 3 * 60_000;
@@ -55,6 +66,9 @@ const PROMPT_SETTLE_MS = 3_000;
 const TOKEN_MARGIN_MS = 5 * 60_000;
 const OVERVIEW_TTL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+// Alma can take a while to work through a long list of renewals.
+const CHANGE_TIMEOUT_MS = 45_000;
+const MAX_SAVED_RECORDS = 200;
 const POLL_MS = 250;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -145,6 +159,8 @@ export function parseLoans(data, now = Date.now()) {
       const dueTime = parseIlsTime(field("duehour"));
       const dueAt = Date.parse(`${dueDate}T${dueTime || "23:59"}:59+08:00`);
       return {
+        id: field("loanid"),
+        renewable: field("renew") === "Y",
         title: field("title") || "（無題名）",
         author: field("author"),
         dueDate,
@@ -164,20 +180,24 @@ export function parseLoans(data, now = Date.now()) {
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 }
 
+// The last value is what the catalog calls the group when a request is cancelled.
 const REQUEST_GROUPS = [
-  ["holds", "hold", "預約"],
-  ["bookings", "booking", "預訂"],
-  ["ills", "ill", "館際合作"],
-  ["photocopies", "photocopy", "複印"],
-  ["cdls", "cdl", "數位借閱"],
-  ["acqs", "acq", "推薦採購"],
+  ["holds", "hold", "預約", "holds"],
+  ["bookings", "booking", "預訂", "bookings"],
+  ["ills", "ill", "館際合作", "ill"],
+  ["photocopies", "photocopy", "複印", "photocopies"],
+  ["cdls", "cdl", "數位借閱", "cdls"],
+  ["acqs", "acq", "推薦採購", "acq"],
 ];
 
 export function parseRequests(data) {
-  return REQUEST_GROUPS.flatMap(([group, key, type]) =>
+  return REQUEST_GROUPS.flatMap(([group, key, type, cancelType]) =>
     rows(data?.[group]?.[key]).map((row) => {
       const field = normalizeKeys(row);
       return {
+        id: field("requestid"),
+        cancelType,
+        cancellable: field("cancel") === "Y",
         type,
         title: field("title", "requesttitle") || "（無題名）",
         author: field("author", "requestauthor"),
@@ -217,6 +237,60 @@ export function parseNotices(data) {
     .filter(Boolean);
 }
 
+const RENEWAL_RESULTS = { Y: "renewed", P: "pending" };
+
+export function parseRenewals(data) {
+  return rows(data?.loans?.loan).map((row) => {
+    const field = normalizeKeys(row);
+    return {
+      id: field("id", "loanid"),
+      result: RENEWAL_RESULTS[field("renewed")] || "refused",
+      status: field("loanstatus"),
+      dueDate: parseIlsDate(field("duedate")),
+      dueTime: parseIlsTime(field("duehour")),
+    };
+  });
+}
+
+/**
+ * The part of the school's hold form this site can fill in, or null when it asks for
+ * something else (home delivery, a specific volume) and belongs on the school's own page.
+ */
+export function parseHoldForm(body) {
+  const form = rows(body?.["services-arr"]?.services)[0];
+  const groups = rows(form?.["groups-list-map"]).filter((group) => group.requestType === "hold");
+  const pickups = new Map();
+  for (const option of groups.flatMap((group) => rows(group.pickupLocation))) {
+    const key = String(option.key || "");
+    const [library, type = ""] = key.split("$$");
+    if (!library || (type && !type.startsWith("LIBRARY"))) continue;
+    pickups.set(key, { key, label: normalizeKeys(option)("value") || library });
+  }
+  if (!pickups.size) return null;
+  const institutions = groups.flatMap((group) => rows(group.pickupInstitution)).map((o) => o.key);
+  return {
+    pickups: [...pickups.values()],
+    institution: institutions.includes(PRIMO_INSTITUTION)
+      ? PRIMO_INSTITUTION
+      : String(institutions[0] || ""),
+  };
+}
+
+/** What the catalog's own page sends when its hold form is submitted. */
+export function buildHoldRequest({ recordId, pickup, institution, comment = "" }) {
+  const [library, rest = ""] = pickup.split("$$");
+  return {
+    requestType: "hold",
+    ...(institution ? { pickupInstitution: institution } : {}),
+    pickupLocation: library,
+    pickupLibraryId: library,
+    ...(rest ? { pickupType: rest.split("###")[0] } : {}),
+    ...(comment ? { comment } : {}),
+    // The catalog's own spelling.
+    groud_id: recordId,
+  };
+}
+
 const SECTIONS = {
   loans: { path: "loans?type=active&lang=zh-tw", parse: parseLoans },
   requests: { path: "requests?lang=zh-tw", parse: parseRequests },
@@ -231,6 +305,15 @@ function isRejectedPass(status, body) {
     body?.status === "failed" &&
     /(?:patron|institution) ID/i.test(String(body["reply-text"] || ""))
   );
+}
+
+/** The school's own words for why it refused, wherever the catalog put them. */
+function schoolMessage(body) {
+  const details = rows(body?.details || body?.data?.errors).map((row) => row.errorMessage || row.message);
+  const text = [body?.["reply-text"], ...details, body?.errMsg, body?.errorMessage]
+    .map((value) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : ""))
+    .find((value) => value && !/^ok$/i.test(value));
+  return decodeHtmlEntities(text || "").slice(0, 300);
 }
 
 // ---------------------------------------------------------------------------
@@ -445,6 +528,8 @@ export function createLibraryAccount({
   let overviewInFlight = null;
   let refreshInFlight = null;
   let login = null;
+  const sites = new Map();
+  let changeInFlight = false;
   const openContexts = new Set();
   // Bumped on disconnect so work already under way cannot bring the account back.
   let generation = 0;
@@ -494,19 +579,22 @@ export function createLibraryAccount({
 
   // ----- Signing in again without the person
 
-  async function signInAgain() {
+  /** Open `url` with the saved login and wait until `read` finds what it is after. */
+  async function openSignedIn(url, read) {
     const started = generation;
+    const checkStillConnected = () => {
+      if (started === generation) return;
+      throw accountError("圖書館帳號已中斷連接。", "LIBRARY_ACCOUNT_NOT_CONNECTED", 409);
+    };
     return withProfile(async () => {
-      if (started !== generation) {
-        throw accountError("圖書館帳號已中斷連接。", "LIBRARY_ACCOUNT_NOT_CONNECTED", 409);
-      }
-      const result = await withContext(async (page) => {
-        await page.goto(LIBRARY_LOGIN_URL, { waitUntil: "commit", timeout: 30_000 });
+      checkStillConnected();
+      const found = await withContext(async (page) => {
+        await page.goto(url, { waitUntil: "commit", timeout: 30_000 });
         const deadline = now() + wait.refresh;
         let promptSince = 0;
         while (now() < deadline) {
-          const token = await readPageToken(page, now());
-          if (token) return { token };
+          const value = await read(page);
+          if (value) return { value };
           const step = await readLoginStep(page);
           if (step) {
             promptSince ||= now();
@@ -523,10 +611,8 @@ export function createLibraryAccount({
           504,
         );
       });
-      if (started !== generation) {
-        throw accountError("圖書館帳號已中斷連接。", "LIBRARY_ACCOUNT_NOT_CONNECTED", 409);
-      }
-      if (result.expired) {
+      checkStillConnected();
+      if (found.expired) {
         pass = null;
         await writeMarker({ ...(await readMarker()), expired: true });
         console.warn("[library-account] Microsoft 365 asked for a new login");
@@ -536,9 +622,61 @@ export function createLibraryAccount({
           409,
         );
       }
-      await acceptToken(result.token);
-      return result.token.token;
+      return found.value;
     });
+  }
+
+  async function signInAgain() {
+    const token = await openSignedIn(LIBRARY_LOGIN_URL, (page) => readPageToken(page, now()));
+    await acceptToken(token);
+    return token.token;
+  }
+
+  async function requireConnected() {
+    const marker = await readMarker();
+    if (!marker) {
+      throw accountError("請先連接圖書館帳號。", "LIBRARY_ACCOUNT_NOT_CONNECTED", 409);
+    }
+    if (marker.expired) {
+      throw accountError("Microsoft 365 登入已過期，請重新連接。", "LIBRARY_ACCOUNT_EXPIRED", 409);
+    }
+    if (login && !login.finished) {
+      throw accountError("另一個視窗正在連接圖書館帳號，請稍後再試。", "LIBRARY_ACCOUNT_BUSY", 409);
+    }
+  }
+
+  // ----- The school's room and download pages, opened with the same Microsoft login
+
+  async function signInToSite(service) {
+    const landing = LIBRARY_SITE_BASE + SITE_SERVICES[service];
+    return openSignedIn(
+      `${LIBRARY_SITE_ORIGIN}${LIBRARY_SITE_BASE}Saml/Login.aspx?service=${service}`,
+      async (page) => {
+        const url = new URL(page.url());
+        if (url.origin !== LIBRARY_SITE_ORIGIN || url.pathname !== landing) return null;
+        const cookies = await page.context().cookies(LIBRARY_SITE_ORIGIN);
+        return new Map(cookies.map((cookie) => [cookie.name, cookie.value]));
+      },
+    );
+  }
+
+  /** Cookies for one of `SITE_SERVICES`, kept in memory only. */
+  async function openSite(service, { force = false } = {}) {
+    if (!Object.hasOwn(SITE_SERVICES, service)) throw new TypeError(`Unknown service: ${service}`);
+    await requireConnected();
+    const known = sites.get(service);
+    if (known && (!force || !known.ready)) return known.cookies;
+    const entry = { ready: false, cookies: signInToSite(service) };
+    sites.set(service, entry);
+    entry.cookies.then(
+      () => {
+        entry.ready = true;
+      },
+      () => {
+        if (sites.get(service) === entry) sites.delete(service);
+      },
+    );
+    return entry.cookies;
   }
 
   function hasPass() {
@@ -555,11 +693,11 @@ export function createLibraryAccount({
 
   // ----- Account data
 
-  async function fetchSection({ path: subPath, parse }, token) {
+  async function readCatalog(url, token) {
     let response;
     let body;
     try {
-      response = await fetchFn(`${ACCOUNT_API}/${subPath}`, {
+      response = await fetchFn(url, {
         headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
         redirect: "error",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -571,7 +709,25 @@ export function createLibraryAccount({
     if (isRejectedPass(response.status, body)) {
       throw accountError("學校館藏系統不接受目前的登入。", "LIBRARY_ACCOUNT_REJECTED", 502);
     }
-    if (!response.ok || body?.status !== "ok") {
+    if (!response.ok || !body) {
+      throw accountError("學校館藏系統暫時無法提供資料。", "LIBRARY_ACCOUNT_UNAVAILABLE", 502);
+    }
+    return body;
+  }
+
+  /** Reads may sign in again and retry once; changes must not use this. */
+  async function withPass(task) {
+    try {
+      return await task(await currentToken());
+    } catch (error) {
+      if (error?.code !== "LIBRARY_ACCOUNT_REJECTED") throw error;
+      return task(await currentToken({ force: true }));
+    }
+  }
+
+  async function fetchSection({ path: subPath, parse }, token) {
+    const body = await readCatalog(`${ACCOUNT_API}/${subPath}`, token);
+    if (body.status !== "ok") {
       throw accountError("學校館藏系統暫時無法提供資料。", "LIBRARY_ACCOUNT_UNAVAILABLE", 502);
     }
     return parse(body.data || {}, now());
@@ -597,13 +753,7 @@ export function createLibraryAccount({
 
   async function loadOverview() {
     const started = generation;
-    let data;
-    try {
-      data = await fetchSections(await currentToken());
-    } catch (error) {
-      if (error?.code !== "LIBRARY_ACCOUNT_REJECTED") throw error;
-      data = await fetchSections(await currentToken({ force: true }));
-    }
+    const data = await withPass(fetchSections);
     const result = { connected: true, expired: false, fetchedAt: new Date(now()).toISOString(), ...data };
     if (started === generation) overview = { at: now(), result };
     return result;
@@ -628,6 +778,208 @@ export function createLibraryAccount({
       if (error?.code === "LIBRARY_ACCOUNT_NOT_CONNECTED") return { connected: false, expired: false };
       throw error;
     }
+  }
+
+  // ----- Changes: sent once, never repeated
+
+  /** One change at a time, so a double click cannot send the same request twice. */
+  async function change(task) {
+    if (changeInFlight) {
+      throw accountError("上一個動作還在處理中，請稍候。", "LIBRARY_ACTION_BUSY", 409);
+    }
+    changeInFlight = true;
+    try {
+      await requireConnected();
+      return await task();
+    } finally {
+      changeInFlight = false;
+    }
+  }
+
+  async function sendChange(url, { body } = {}) {
+    if (!hasPass()) {
+      throw accountError("登入剛好過期，動作沒有送出，請再試一次。", "LIBRARY_ACTION_NOT_SENT", 409);
+    }
+    // Whatever comes back, the figures shown so far may now be out of date.
+    overview = null;
+    const unknown = () =>
+      accountError(
+        "學校沒有明確回覆，無法確定是否已完成。請重新整理確認結果，先不要重複送出。",
+        "LIBRARY_ACTION_UNKNOWN",
+        504,
+      );
+    let response;
+    let reply;
+    try {
+      response = await fetchFn(url, {
+        method: body ? "POST" : "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${pass.token}`,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        redirect: "error",
+        signal: AbortSignal.timeout(CHANGE_TIMEOUT_MS),
+      });
+      reply = await response.json().catch(() => null);
+    } catch {
+      throw unknown();
+    }
+    if (isRejectedPass(response.status, reply)) {
+      pass = null;
+      throw accountError("學校沒有接受目前的登入，動作沒有完成，請再試一次。", "LIBRARY_ACTION_NOT_SENT", 409);
+    }
+    if (response.ok && reply?.status === "ok") return reply.data || {};
+    const reason = schoolMessage(reply);
+    if (!reply || response.status >= 500 || !reason) throw unknown();
+    throw accountError(`學校沒有接受：${reason}`, "LIBRARY_ACTION_REFUSED", 409);
+  }
+
+  async function currentOverview() {
+    const current = await loadOverview();
+    for (const name of ["loans", "requests"]) {
+      if (current.sectionErrors[name]) {
+        throw accountError(current.sectionErrors[name], "LIBRARY_ACCOUNT_UNAVAILABLE", 502);
+      }
+    }
+    return current;
+  }
+
+  function renewalReply(data, loans) {
+    const results = parseRenewals(data).map((entry) => ({
+      ...entry,
+      title: loans.find((loan) => loan.id === entry.id)?.title || "",
+    }));
+    if (results.length) return { results };
+    throw accountError(
+      "學校沒有回覆續借結果，請重新整理確認到期日，先不要重複送出。",
+      "LIBRARY_ACTION_UNKNOWN",
+      504,
+    );
+  }
+
+  async function renewLoan(id) {
+    return change(async () => {
+      const { loans } = await currentOverview();
+      const loan = loans.find((entry) => entry.id && entry.id === id);
+      if (!loan) throw accountError("找不到這筆借閱，請重新整理。", "LIBRARY_ACTION_INVALID", 404);
+      if (!loan.renewable) {
+        throw accountError("學校目前不開放續借這本書。", "LIBRARY_ACTION_REFUSED", 409);
+      }
+      return renewalReply(await sendChange(`${ACCOUNT_API}/renew_loans`, { body: { id } }), loans);
+    });
+  }
+
+  async function renewAllLoans() {
+    return change(async () => {
+      const { loans } = await currentOverview();
+      if (!loans.some((loan) => loan.renewable)) {
+        throw accountError("目前沒有可以續借的館藏。", "LIBRARY_ACTION_REFUSED", 409);
+      }
+      return renewalReply(await sendChange(`${ACCOUNT_API}/renew_all_loans?lang=zh-tw`), loans);
+    });
+  }
+
+  async function cancelRequest(id) {
+    return change(async () => {
+      const { requests } = await currentOverview();
+      const request = requests.find((entry) => entry.id && entry.id === id);
+      if (!request) throw accountError("找不到這筆預約，請重新整理。", "LIBRARY_ACTION_INVALID", 404);
+      if (!request.cancellable) {
+        throw accountError("學校目前不開放取消這筆預約。", "LIBRARY_ACTION_REFUSED", 409);
+      }
+      await sendChange(`${ACCOUNT_API}/cancel_requests`, {
+        body: { request_id: id, request_type: request.cancelType },
+      });
+      return { ok: true };
+    });
+  }
+
+  /** Ask the catalog whether this account may place a hold on one title. */
+  async function readHoldForm(recordId) {
+    if (!isPrimoRecordId(recordId)) {
+      throw accountError("無效的館藏識別碼。", "LIBRARY_ACTION_INVALID", 400);
+    }
+    return withPass(async (token) => {
+      const context = { lang: "zh-tw", vid: PRIMO_VIEW };
+      const service = await readCatalog(
+        `${PRIMO_API}/pub/getPhysicalService/${recordId}?${new URLSearchParams({
+          ...context,
+          recordOwner: PRIMO_INSTITUTION,
+          sourceRecordId: recordId,
+          resource_type: "book",
+          isRapido: "false",
+        })}`,
+        token,
+      );
+      const serviceId = String(service.physicalServiceId || "");
+      if (!/^\d+$/.test(serviceId)) return { offered: false };
+
+      const services = await readCatalog(
+        `${PRIMO_ORIGIN}${TITLE_SERVICES_PATH}${recordId}/svcId/${serviceId}?${new URLSearchParams({
+          ...context,
+          hideResourceSharing: "false",
+          isRapido: "false",
+          "record-institution": PRIMO_INSTITUTION,
+        })}`,
+        token,
+      );
+      const offers = rows(services.data?.serviceinfo || services.serviceinfo).filter(
+        (entry) => entry.allowed === "Y",
+      );
+      const hold = offers.find((entry) => entry.type === "AlmaRequest");
+      const url = new URL(String(hold?.["link-to-service"] || "/"), PRIMO_ORIGIN);
+      if (url.origin !== PRIMO_ORIGIN || !url.pathname.startsWith(TITLE_SERVICES_PATH)) {
+        return { offered: false, elsewhere: offers.some((entry) => /Request/.test(entry.type)) };
+      }
+      const form = parseHoldForm(await readCatalog(url.href, token));
+      return form ? { offered: true, url: url.href, ...form } : { offered: false, elsewhere: true };
+    });
+  }
+
+  async function getHoldOptions(recordId) {
+    await requireConnected();
+    const form = await readHoldForm(recordId);
+    return form.offered
+      ? { offered: true, pickups: form.pickups }
+      : { offered: false, elsewhere: Boolean(form.elsewhere) };
+  }
+
+  async function placeHold({ id, pickup, comment } = {}) {
+    return change(async () => {
+      const recordId = String(id || "");
+      const form = await readHoldForm(recordId);
+      if (!form.offered) {
+        throw accountError("學校目前沒有開放你預約這本書。", "LIBRARY_ACTION_REFUSED", 409);
+      }
+      if (!form.pickups.some((option) => option.key === pickup)) {
+        throw accountError("請選擇取書地點。", "LIBRARY_ACTION_INVALID", 400);
+      }
+      await sendChange(form.url, {
+        body: buildHoldRequest({
+          recordId,
+          pickup,
+          institution: form.institution,
+          comment: String(comment || "").trim().slice(0, 500),
+        }),
+      });
+      return { ok: true };
+    });
+  }
+
+  /** Record ids the owner saved on the school's catalog. */
+  async function getSavedRecords() {
+    await requireConnected();
+    const body = await withPass((token) =>
+      readCatalog(
+        `${PRIMO_API}/priv/favorites?${new URLSearchParams({ lang: "zh-tw", vid: PRIMO_VIEW })}`,
+        token,
+      ),
+    );
+    const saved = rows(body.records).map((row) => String(row.recordId || "").replace(/^alma/, ""));
+    const ids = [...new Set(saved.filter(isPrimoRecordId))];
+    return { ids: ids.slice(0, MAX_SAVED_RECORDS), skipped: saved.length - Math.min(ids.length, MAX_SAVED_RECORDS) };
   }
 
   // ----- Signing in with the person
@@ -836,15 +1188,25 @@ export function createLibraryAccount({
     generation += 1;
     pass = null;
     overview = null;
+    sites.clear();
     await closeBrowsers();
     await withProfile(() => fs.rm(profileDir, { recursive: true, force: true, maxRetries: 3 }));
     pass = null;
     overview = null;
+    sites.clear();
     return { connected: false, expired: false };
   }
 
   return {
     getOverview,
+    requireConnected,
+    openSite,
+    renewLoan,
+    renewAllLoans,
+    cancelRequest,
+    getHoldOptions,
+    placeHold,
+    getSavedRecords,
     startLogin,
     getLoginState,
     applyLoginAction,
@@ -854,7 +1216,7 @@ export function createLibraryAccount({
   };
 }
 
-const libraryAccount = createLibraryAccount();
+export const libraryAccount = createLibraryAccount();
 
 export function shutdownLibraryAccount() {
   return libraryAccount.shutdown();
@@ -887,18 +1249,32 @@ export async function handleLibraryAccountRequest(
       account.applyLoginAction(loginToken(req), await readJsonBody(req, 8 * 1024)),
     "POST /login/stop": () => account.stopLogin(loginToken(req)),
     "POST /disconnect": () => account.disconnect(),
+    "POST /renew": async () => {
+      const { id, all } = await readJsonBody(req, 8 * 1024);
+      return all === true ? account.renewAllLoans() : account.renewLoan(String(id || ""));
+    },
+    "POST /requests/cancel": async () =>
+      account.cancelRequest(String((await readJsonBody(req, 8 * 1024)).id || "")),
+    "GET /holds/options": () => account.getHoldOptions(url.searchParams.get("id") || ""),
+    "POST /holds": async () => account.placeHold(await readJsonBody(req, 8 * 1024)),
   };
   const route = `${req.method} ${url.pathname.slice(PREFIX.length)}`;
   if (!Object.hasOwn(routes, route)) return false;
 
+  await answerJson(req, res, { sendJson, sendError, run: routes[route] });
+  return true;
+}
+
+/** Run one API route for the signed-in library pages and report failures in plain words. */
+export async function answerJson(req, res, { sendJson, sendError, run }) {
   // Other websites cannot send JSON here without the browser asking first.
   if (req.method === "POST" && !/^application\/json\b/i.test(req.headers?.["content-type"] || "")) {
     sendError(res, 415, "Expected a JSON request.", "LIBRARY_ACCOUNT_INVALID_REQUEST");
-    return true;
+    return;
   }
 
   try {
-    sendJson(res, 200, await routes[route]());
+    sendJson(res, 200, await run());
   } catch (error) {
     const known = Number.isInteger(error?.statusCode);
     if (!known) console.error("[library-account] request failed:", error?.name || "Error");
@@ -909,5 +1285,4 @@ export async function handleLibraryAccountRequest(
       error?.code || "LIBRARY_ACCOUNT_ERROR",
     );
   }
-  return true;
 }

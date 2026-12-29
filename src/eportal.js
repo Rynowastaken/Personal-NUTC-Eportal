@@ -86,7 +86,8 @@ export const MODULES = Object.freeze([
     icon: "library",
     serverHandoff: true,
     defaultPinned: false,
-    // The portal's own rebuilt library hub; /go/library still opens library SSO.
+    // The portal's own rebuilt library hub. /go/library is the ePortal's own tile, which
+    // still leads to the library's old login page, so nothing here links to it.
     appPath: "/library",
   },
   {

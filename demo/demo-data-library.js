@@ -561,18 +561,18 @@ function generateDemoCatalog() {
 }
 
 const DEMO_DATABASES = [
-  { name: "IEEE Xplore Digital Library", college: "資訊與流通學院", language: "西文", accessType: "校內/VPN", expiry: "2027-12-31", description: "收錄電機、電子、資訊科學與工程技術期刊、會議論文與標準。", url: "#demo-external", guideUrl: "#demo-external" },
-  { name: "ACM Digital Library", college: "資訊與流通學院", language: "西文", accessType: "校內/VPN", expiry: "2027-12-31", description: "計算機科學全域權威學會出版之期刊、會議集與技術電子報。", url: "#demo-external", guideUrl: "#demo-external" },
-  { name: "Airiti Library 華藝線上圖書館", college: "全校", language: "中文", accessType: "校內/SSO", expiry: "2027-06-30", description: "臺灣核心中文學術期刊、博碩士論文與會議論文全文檢索資料庫。", url: "#demo-external", guideUrl: "#demo-external" },
-  { name: "Turnitin Feedback Studio 論文原創性比對系統", college: "全校", language: "西文", accessType: "帳密申請", expiry: "2027-08-31", description: "論文比對系統，支援中英文學術論文與專題報告相似度檢測。", url: "#demo-external", guideUrl: "#demo-external" },
-  { name: "FastMatch 中文論文比對系統", college: "全校", language: "中文", accessType: "校內/SSO", expiry: "2027-07-31", description: "專為繁體中文論文、學位報告打造的全文檢索與文獻相似度比對服務。", url: "#demo-external", guideUrl: "#demo-external" },
-  { name: "ScienceDirect (Elsevier)", college: "全校", language: "西文", accessType: "校內/VPN", expiry: "2027-12-31", description: "收錄科學、工程、商業與健康護理領域大量國際同儕審查期刊。", url: "#demo-external", guideUrl: "#demo-external" },
-  { name: "UDN 數位閱讀電子書庫", college: "全校", language: "中文", accessType: "SSO免再登", expiry: "2027-09-30", description: "中文暢銷非文學、資訊工具與設計美學電子書借閱平台。", url: "#demo-external" },
-  { name: "ProQuest ABI/INFORM Collection", college: "商學院", language: "西文", accessType: "校內/VPN", expiry: "2027-12-31", description: "商管、經濟、財務金融與企業經營案例全文資料庫。", url: "#demo-external" },
-  { name: "TEJ 台灣經濟新報資料庫", college: "商學院", language: "中文", accessType: "校園限流", expiry: "2027-11-30", description: "臺灣上市櫃財報、股價與總體經濟實證金融數據庫。", url: "#demo-external" },
-  { name: "Cinahl Ultimate 護理與健康資料庫", college: "中護健康學院", language: "西文", accessType: "校內/VPN", expiry: "2027-12-31", description: "實證護理、復健與臨床照護研究核心索引及全文平台。", url: "#demo-external" },
-  { name: "Cinii Research 日文學術情報檢索", college: "語文學院", language: "日文", accessType: "開放/校內", expiry: "常設", description: "日本國立情報學研究所建置之日語學術論文與書籍綜合目錄。", url: "#demo-external" },
-  { name: "Behance / Pantone Color & Design Hub（示範資源）", college: "設計學院", language: "西文", accessType: "校內/VPN", expiry: "2027-06-30", description: "視覺傳達、互動設計案例作品集與色彩系統參考資料。", url: "#demo-external" },
+  { name: "IEEE Xplore Digital Library", publisher: "", categories: ["英文", "資訊與流通學院"], description: "收錄電機、電子、資訊科學與工程技術期刊、會議論文與標準。", openPath: "#demo-external", guides: [{ label: "使用說明", url: "#demo-external" }] },
+  { name: "ACM Digital Library", publisher: "", categories: ["英文", "資訊與流通學院"], description: "計算機科學全域權威學會出版之期刊、會議集與技術電子報。", openPath: "#demo-external", guides: [{ label: "使用說明", url: "#demo-external" }] },
+  { name: "Airiti Library 華藝線上圖書館", publisher: "", categories: ["中文"], description: "臺灣核心中文學術期刊、博碩士論文與會議論文全文檢索資料庫。", openPath: "#demo-external", guides: [{ label: "使用說明", url: "#demo-external" }] },
+  { name: "Turnitin Feedback Studio 論文原創性比對系統", publisher: "", categories: ["英文", "論文比對"], description: "論文比對系統，支援中英文學術論文與專題報告相似度檢測。", openPath: "#demo-external", guides: [{ label: "使用說明", url: "#demo-external" }] },
+  { name: "FastMatch 中文論文比對系統", publisher: "", categories: ["中文", "論文比對"], description: "專為繁體中文論文、學位報告打造的全文檢索與文獻相似度比對服務。", openPath: "#demo-external", guides: [{ label: "使用說明", url: "#demo-external" }] },
+  { name: "ScienceDirect (Elsevier)", publisher: "", categories: ["英文"], description: "收錄科學、工程、商業與健康護理領域大量國際同儕審查期刊。", openPath: "#demo-external", guides: [{ label: "使用說明", url: "#demo-external" }] },
+  { name: "UDN 數位閱讀電子書庫", publisher: "", categories: ["中文"], description: "中文暢銷非文學、資訊工具與設計美學電子書借閱平台。", openPath: "#demo-external", guides: [] },
+  { name: "ProQuest ABI/INFORM Collection", publisher: "", categories: ["英文", "商學院"], description: "商管、經濟、財務金融與企業經營案例全文資料庫。", openPath: "#demo-external", guides: [] },
+  { name: "TEJ 台灣經濟新報資料庫", publisher: "", categories: ["中文", "商學院"], description: "臺灣上市櫃財報、股價與總體經濟實證金融數據庫。", openPath: "#demo-external", guides: [] },
+  { name: "Cinahl Ultimate 護理與健康資料庫", publisher: "", categories: ["英文", "中護健康學院"], description: "實證護理、復健與臨床照護研究核心索引及全文平台。", openPath: "#demo-external", guides: [] },
+  { name: "Cinii Research 日文學術情報檢索", publisher: "", categories: ["日文", "語文學院"], description: "日本國立情報學研究所建置之日語學術論文與書籍綜合目錄。", openPath: "#demo-external", guides: [] },
+  { name: "Behance / Pantone Color & Design Hub（示範資源）", publisher: "", categories: ["英文", "設計學院"], description: "視覺傳達、互動設計案例作品集與色彩系統參考資料。", openPath: "#demo-external", guides: [] },
 ];
 
 function computeFacets(items) {
@@ -616,15 +616,6 @@ export function createLibraryMockHandler() {
   const catalog = generateDemoCatalog();
   const byId = new Map(catalog.map((b) => [b.id, b]));
 
-  const getOverview = () => ({
-    fetchedAt: new Date().toISOString(),
-    downloads: [
-      { title: "EndNote 21 校園授權版（Windows 安裝程式 · 示範）", platform: "Windows", downloadPath: "#demo-download" },
-      { title: "EndNote 21 校園授權版（macOS 安裝映像檔 · 示範）", platform: "macOS", downloadPath: "#demo-download" },
-    ],
-    sectionErrors: {},
-  });
-
   const DEMO_FAV_STORAGE_KEY = "nutc-library-demo-favorites-v2";
   const toFavSnapshot = (b) => ({
     id: String(b.id),
@@ -656,7 +647,9 @@ export function createLibraryMockHandler() {
   // Sample account: due dates move with today so the reminders always show.
   const demoDate = (days) =>
     new Date(Date.now() + 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
-  const demoLoan = (book, daysLeft) => ({
+  const demoLoan = (book, daysLeft, renewable) => ({
+    id: `loan-${book.id}`,
+    renewable,
     title: book.title,
     author: book.author,
     dueDate: demoDate(daysLeft),
@@ -671,6 +664,91 @@ export function createLibraryMockHandler() {
     detailPath: book.detailPath,
   });
   let accountConnected = true;
+  let loans = [demoLoan(catalog[4], 2, true), demoLoan(catalog[0], 12, true), demoLoan(catalog[7], 26, false)];
+  let requests = [
+    {
+      id: "request-1",
+      cancellable: true,
+      type: "預約",
+      title: catalog[9].title,
+      author: catalog[9].author,
+      status: "已到館",
+      ready: true,
+      pickup: "三民總館",
+      requestDate: demoDate(-6),
+      pickupBy: demoDate(4),
+      detailPath: catalog[9].detailPath,
+    },
+  ];
+  const renew = (loan) => {
+    Object.assign(loan, demoLoan(loan, loan.daysLeft + 14, false), { id: loan.id, location: loan.location });
+    return { id: loan.id, title: loan.title, result: "renewed", status: "", dueDate: loan.dueDate, dueTime: loan.dueTime };
+  };
+
+  // Rooms: a fixed pattern of taken slots, plus whatever the visitor books here.
+  const CARREL_SLOTS = ["9-13時", "13-17時", "17-21時"];
+  const carrelBooking = (id, date, room, slot) => ({
+    id,
+    date,
+    room,
+    slot,
+    details: [
+      { label: "研究小間", value: `10F-${room}` },
+      { label: "日期", value: date },
+      { label: "時段", value: slot },
+      { label: "狀態", value: "尚未審核" },
+    ],
+  });
+  let carrelBookings = [carrelBooking("1", demoDate(2), "2", CARREL_SLOTS[1])];
+  let discussionBookings = [];
+  const publicBookings = () => carrelBookings.map(({ id, details }) => ({ id, details }));
+  const roomDays = (kind, month) => {
+    const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
+    return Array.from({ length: last }, (_, index) => {
+      const date = `${month}-${String(index + 1).padStart(2, "0")}`;
+      const closed = new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
+      const state = index % 3 ? "approved" : "pending";
+      let bookings = [];
+      if (!closed && kind === "carrel") {
+        bookings = [
+          { room: String((index % 7) + 1), time: CARREL_SLOTS[index % 3], state },
+          { room: String(((index * 3) % 7) + 1), time: CARREL_SLOTS[(index + 1) % 3], state: "approved" },
+          ...carrelBookings
+            .filter((entry) => entry.date === date)
+            .map((entry) => ({ room: entry.room, time: entry.slot, state: "pending" })),
+        ];
+      } else if (!closed) {
+        if (index % 2) bookings.push({ time: kind === "discussion" ? "10:00~12:00" : "第3節~第4節", state });
+        if (kind === "discussion") {
+          bookings.push(...discussionBookings.filter((entry) => entry.date === date).map(({ time }) => ({ time, state: "pending" })));
+        }
+      }
+      return { date, closed, bookings };
+    });
+  };
+  const options = (list) => list.map(([value, label]) => ({ value, label }));
+  const CARREL_FORM = {
+    kind: "carrel",
+    role: "學生",
+    name: "王小明",
+    email: "student@example.edu.tw",
+    rooms: options([1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), `研究小間10F-${n}`])),
+    slots: options([["1", "整天"], ["2", "9時-13時"], ["3", "13時-17時"], ["4", "17時-21時"]]),
+    maxDays: 1,
+  };
+  const DISCUSSION_FORM = {
+    kind: "discussion",
+    name: CARREL_FORM.name,
+    email: CARREL_FORM.email,
+    rooms: options([["1", "10樓團體討論室"]]),
+    people: { min: 6, max: 20 },
+    hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+    minutes: [0, 10, 20, 30, 40, 50],
+  };
+  const NOT_CONNECTED = {
+    status: 409,
+    body: { error: "請先連接圖書館帳號。", code: "LIBRARY_ACCOUNT_NOT_CONNECTED" },
+  };
   const getAccount = () =>
     accountConnected
       ? {
@@ -678,20 +756,8 @@ export function createLibraryMockHandler() {
           expired: false,
           fetchedAt: new Date().toISOString(),
           sectionErrors: {},
-          loans: [demoLoan(catalog[4], 2), demoLoan(catalog[0], 12), demoLoan(catalog[7], 26)],
-          requests: [
-            {
-              type: "預約",
-              title: catalog[9].title,
-              author: catalog[9].author,
-              status: "已到館",
-              ready: true,
-              pickup: "三民總館",
-              requestDate: demoDate(-6),
-              pickupBy: demoDate(4),
-              detailPath: catalog[9].detailPath,
-            },
-          ],
+          loans: [...loans].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+          requests,
           fines: [],
           notices: [],
         }
@@ -712,8 +778,76 @@ export function createLibraryMockHandler() {
       return { status: 200, body: getAccount() };
     }
 
-    if (p === "/api/library/overview") {
-      return { status: 200, body: getOverview() };
+    if (!accountConnected && /^\/api\/library\/(?:account\/|rooms\/|downloads|favorites\/school)/.test(p)) {
+      return NOT_CONNECTED;
+    }
+    if (p === "/api/library/account/renew") {
+      const wanted = loans.filter((loan) => loan.renewable && (body?.all || loan.id === body?.id));
+      return { status: 200, body: { results: wanted.map(renew) } };
+    }
+    if (p === "/api/library/account/requests/cancel") {
+      requests = requests.filter((entry) => entry.id !== body?.id);
+      return { status: 200, body: { ok: true } };
+    }
+    if (p === "/api/library/account/holds/options") {
+      const pickups = [{ key: "SM", label: "三民總館" }, { key: "MS", label: "民生分館" }];
+      return { status: 200, body: { offered: true, pickups } };
+    }
+    if (p === "/api/library/account/holds") {
+      const book = byId.get(String(body?.id));
+      if (!book) return { status: 404, body: { error: "找不到示範館藏條目。" } };
+      requests = [
+        ...requests,
+        {
+          id: `request-${requests.length + 2}-${book.id}`,
+          cancellable: true,
+          type: "預約",
+          title: book.title,
+          author: book.author,
+          status: "處理中",
+          ready: false,
+          pickup: body.pickup === "MS" ? "民生分館" : "三民總館",
+          requestDate: demoDate(0),
+          pickupBy: "",
+          detailPath: book.detailPath,
+        },
+      ];
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (p === "/api/library/rooms/calendar") {
+      const kind = url.searchParams.get("kind") || "carrel";
+      const month = url.searchParams.get("month") || demoDate(0).slice(0, 7);
+      return { status: 200, body: { kind, month, days: roomDays(kind, month) } };
+    }
+    if (p === "/api/library/rooms/form") {
+      return { status: 200, body: url.searchParams.get("kind") === "discussion" ? DISCUSSION_FORM : CARREL_FORM };
+    }
+    if (p === "/api/library/rooms/bookings") return { status: 200, body: { bookings: publicBookings() } };
+    if (p === "/api/library/rooms/book") {
+      if (body?.kind === "discussion") {
+        discussionBookings = [...discussionBookings, { date: body.date, time: `${body.start}~${body.end}` }];
+        return { status: 200, body: { ok: true, message: "示範：討論室預約已送出，等待審核。" } };
+      }
+      const id = String(Date.now());
+      carrelBookings = [...carrelBookings, carrelBooking(id, body.date, body.room, CARREL_SLOTS[Number(body.slot) - 2])];
+      return { status: 200, body: { ok: true, message: "示範：研究小間預約已送出，等待審核。", bookings: publicBookings() } };
+    }
+    if (p === "/api/library/rooms/cancel") {
+      carrelBookings = carrelBookings.filter((entry) => entry.id !== body?.id);
+      return { status: 200, body: { ok: true, message: "示範：已取消預約。", bookings: publicBookings() } };
+    }
+
+    if (p === "/api/library/downloads") {
+      const files = [
+        { id: "1", title: "EndNote 21 校園授權版（Windows 安裝程式 · 示範）", platform: "Windows" },
+        { id: "2", title: "EndNote 21 校園授權版（macOS 安裝映像檔 · 示範）", platform: "macOS" },
+      ];
+      return { status: 200, body: { files } };
+    }
+
+    if (p === "/api/library/favorites/school") {
+      return { status: 200, body: { items: catalog.slice(1, 5).map(toFavSnapshot), skipped: 0 } };
     }
 
     if (p === "/api/library/favorites" && method === "GET") {
@@ -871,14 +1005,12 @@ export function createLibraryMockHandler() {
 
     if (p === "/api/library/databases") {
       const q = (url.searchParams.get("q") || "").trim().toLowerCase();
-      const college = url.searchParams.get("college") || "";
-      const language = url.searchParams.get("language") || "";
-      const filtered = DEMO_DATABASES.filter((db) => {
-        if (q && !`${db.name} ${db.description} ${db.college}`.toLowerCase().includes(q)) return false;
-        if (college && college !== "全校" && db.college !== college) return false;
-        if (language && db.language !== language) return false;
-        return true;
-      });
+      const category = url.searchParams.get("category") || "";
+      const filtered = DEMO_DATABASES.filter(
+        (db) =>
+          (!q || `${db.name} ${db.description}`.toLowerCase().includes(q)) &&
+          (!category || db.categories.includes(category)),
+      );
       return { status: 200, body: { count: filtered.length, items: filtered } };
     }
 

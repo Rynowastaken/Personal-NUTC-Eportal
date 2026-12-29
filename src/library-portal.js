@@ -2,16 +2,12 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createModuleHandoff } from "./portal-session.js";
-import { buildProfileBusyPayload } from "./profile-busy.js";
+import { libraryAccount } from "./library-account.js";
 import {
   cleanBookDescription,
   decodeHtmlEntities,
   htmlToCleanParagraphs,
   normalizeIsbn,
-  parseDatabasesList,
-  parseEndnoteDownloads,
-  parseLibraryPortalLinks,
   parseSanminProductDetail,
   sanminCoverUrlFromIsbn,
   stripBookstorePromo,
@@ -21,13 +17,19 @@ import {
   CATALOG_PRESETS,
   CATALOG_SCOPES,
   CATALOG_SORTS,
+  DATABASE_CATEGORIES,
   PRIMO_ACCOUNT_URL,
+  PRIMO_DATABASES_URL,
   PRIMO_HOME_URL,
   PRIMO_JOURNALS_URL,
+  PRIMO_PURCHASE_URL,
   fetchPrimoAvailability,
+  fetchPrimoDatabaseUrl,
+  fetchPrimoDatabases,
   fetchPrimoFacets,
   fetchPrimoItem,
   fetchPrimoMarc,
+  fetchPrimoRecords,
   isPrimoRecordId,
   primoFilterFromTag,
   primoIdFromDetailPath,
@@ -38,21 +40,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 
-export const LIBRARY_ORIGIN = "https://library.nutc.edu.tw";
 const DATA_DIR = process.env.LIBRARY_DATA_DIR || path.join(ROOT, "data");
-const SESSION_FILE = path.join(DATA_DIR, "library-session.json");
+// Cookies for the library's old sign-in, which nothing uses any more.
+const RETIRED_SESSION_FILE = path.join(DATA_DIR, "library-session.json");
 const CATALOG_CACHE_FILE = path.join(DATA_DIR, "library-catalog-cache.json");
 const COVER_CACHE_DIR = path.join(DATA_DIR, "library-covers");
 
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
-const OVERVIEW_TTL_MS = 5 * 60_000;
 const CATALOG_FRESH_TTL_MS = 10 * 60_000;
 const CATALOG_STALE_TTL_MS = 6 * 60 * 60_000;
 const FACET_TTL_MS = 30 * 60_000;
 const AVAILABILITY_TTL_MS = 2 * 60_000;
-const DATABASES_TTL_MS = 5 * 60_000;
+const DATABASES_TTL_MS = 30 * 60_000;
 const COVER_HIT_TTL_MS = 24 * 60 * 60_000;
 const COVER_MISS_TTL_MS = 6 * 60 * 60_000;
 const COVER_TRANSIENT_MISS_TTL_MS = 30_000;
@@ -64,12 +65,6 @@ const MIN_COVER_BYTES = 400;
 const MAX_COVER_BYTES = 2 * 1024 * 1024;
 const COVER_DISK_ENABLED =
   !process.env.NODE_TEST_CONTEXT && !process.execArgv.includes("--test");
-
-export const ALLOWED_LIBRARY_HOSTS = new Set([
-  "library.nutc.edu.tw",
-  "lib1.nutc.edu.tw",
-  "brs.nutc.edu.tw",
-]);
 
 export const COVER_ALLOWED_HOSTS = new Set([
   "cdnec.sanmin.com.tw",
@@ -97,36 +92,22 @@ const ROOM_BOOKING_URL = "https://libap.nutc.edu.tw/OrderRoom2026/SpaceLogin.asp
 
 /** Public pages; each asks for its own login where one is needed. */
 export const STATIC_OPEN_TARGETS = {
-  catalog: PRIMO_HOME_URL,
+  home: "https://elib.nutc.edu.tw/",
+  "catalog-site": PRIMO_HOME_URL,
   account: PRIMO_ACCOUNT_URL,
-  rooms: ROOM_BOOKING_URL,
+  "room-site": ROOM_BOOKING_URL,
   "room-rules": "https://elib.nutc.edu.tw/p/404-1115-119659.php",
   "patron-rights": "https://libap.nutc.edu.tw/userconfirm2026/",
+  // Lists saved before the move were not carried over; the old system still shows them.
   "old-lists": "https://ntit.ent.sirsidynix.net/client/zh_TW/NUTC/search/mylists?",
   ejournals: PRIMO_JOURNALS_URL,
   summon: "https://nutc.summon.serialssolutions.com/",
-  databases: `${LIBRARY_ORIGIN}/database/search/indexDB.asp`,
-};
-
-/** Destinations that still go through the library's own ePortal sign-in. */
-export const SSO_OPEN_KEY_MAP = {
-  orientation: "orientation",
-  recommend: "recommend",
+  databases: PRIMO_DATABASES_URL,
+  recommend: PRIMO_PURCHASE_URL,
 };
 
 function libraryError(message, code, statusCode = 502) {
   return Object.assign(new Error(message), { code, statusCode });
-}
-
-function isAllowedLibraryUrl(url, { allowHttpLib1 = false } = {}) {
-  if (!(url instanceof URL)) return false;
-  if (url.protocol === "https:") {
-    return ALLOWED_LIBRARY_HOSTS.has(url.hostname);
-  }
-  if (allowHttpLib1 && url.protocol === "http:") {
-    return url.hostname === "lib1.nutc.edu.tw";
-  }
-  return false;
 }
 
 /**
@@ -190,14 +171,6 @@ function toCoverProxyUrl(rawUrl, rawIsbn = "", rawTitle = "", rawAuthor = "") {
 // ---------------------------------------------------------------------------
 // Bounded TTL caches + Cookie jar & catalog disk persistence
 
-let jar = [];
-let jarLoaded = false;
-let sessionLinks = {};
-let sessionInFlight = null;
-
-let overviewCache = null;
-let overviewInFlight = null;
-let downloadsCache = null;
 const catalogCache = new Map();
 const catalogInFlight = new Map();
 const facetCache = new Map();
@@ -331,152 +304,8 @@ function schedulePersistCatalogCache() {
   catalogPersistTimer.unref?.();
 }
 
-function parseSetCookie(line, url) {
-  const [pair, ...attributes] = String(line || "")
-    .split(";")
-    .map((p) => p.trim());
-  const idx = pair.indexOf("=");
-  if (idx <= 0) return null;
-
-  const cookie = {
-    name: pair.slice(0, idx),
-    value: pair.slice(idx + 1),
-    domain: url.hostname.toLowerCase(),
-    hostOnly: true,
-    path: "/",
-    expires: null,
-  };
-
-  for (const attr of attributes) {
-    const [rawKey, ...rest] = attr.split("=");
-    const key = rawKey.toLowerCase();
-    const val = rest.join("=");
-    if (key === "domain" && val) {
-      const d = val.replace(/^\./, "").toLowerCase();
-      if (url.hostname === d || url.hostname.endsWith(`.${d}`)) {
-        cookie.domain = d;
-        cookie.hostOnly = false;
-      }
-    } else if (key === "path" && val.startsWith("/")) {
-      cookie.path = val;
-    } else if (key === "max-age") {
-      const secs = Number(val);
-      if (Number.isFinite(secs)) cookie.expires = Date.now() + secs * 1000;
-    } else if (key === "expires" && cookie.expires === null) {
-      const parsed = Date.parse(val);
-      if (!Number.isNaN(parsed)) cookie.expires = parsed;
-    }
-  }
-
-  return cookie;
-}
-
-function storeResponseCookies(response, url) {
-  const lines =
-    typeof response.headers.getSetCookie === "function"
-      ? response.headers.getSetCookie()
-      : [response.headers.get("set-cookie")].filter(Boolean);
-  let changed = false;
-  const now = Date.now();
-  for (const line of lines) {
-    const cookie = parseSetCookie(line, url);
-    if (!cookie) continue;
-    jar = jar.filter(
-      (c) =>
-        !(
-          c.name === cookie.name &&
-          c.domain === cookie.domain &&
-          c.path === cookie.path
-        ),
-    );
-    if (cookie.expires === null || cookie.expires > now) {
-      jar.push(cookie);
-    }
-    changed = true;
-  }
-  return changed;
-}
-
-function cookieHeaderForUrl(url) {
-  const now = Date.now();
-  return jar
-    .filter((c) => c.expires === null || c.expires > now)
-    .filter((c) =>
-      c.hostOnly
-        ? url.hostname === c.domain
-        : url.hostname === c.domain || url.hostname.endsWith(`.${c.domain}`),
-    )
-    .filter((c) => url.pathname.startsWith(c.path || "/"))
-    .map((c) => `${c.name}=${c.value}`)
-    .join("; ");
-}
-
-function hasHostCookies(hostname) {
-  const now = Date.now();
-  return jar.some(
-    (c) =>
-      (c.expires === null || c.expires > now) &&
-      (urlHostMatches(hostname, c.domain)),
-  );
-}
-
-function urlHostMatches(host, domain) {
-  return host === domain || host.endsWith(`.${domain}`);
-}
-
-async function loadLibrarySessionFromDisk() {
-  if (jarLoaded) return;
-  jarLoaded = true;
-  try {
-    const parsed = JSON.parse(await fs.readFile(SESSION_FILE, "utf8"));
-    if (Array.isArray(parsed?.cookies)) jar = parsed.cookies;
-    if (parsed?.links && typeof parsed.links === "object") {
-      sessionLinks = parsed.links;
-    }
-  } catch (error) {
-    if (error?.code !== "ENOENT") {
-      jar = [];
-      sessionLinks = {};
-    }
-  }
-}
-
-let librarySessionPersistQueue = Promise.resolve();
-
-async function persistLibrarySessionToDisk() {
-  const pending = librarySessionPersistQueue.then(async () => {
-    await fs.mkdir(path.dirname(SESSION_FILE), { recursive: true, mode: 0o700 });
-    const temp = `${SESSION_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    await fs.writeFile(
-      temp,
-      JSON.stringify({
-        savedAt: new Date().toISOString(),
-        cookies: jar,
-        links: sessionLinks,
-      }),
-      { mode: 0o600 },
-    );
-    try {
-      await fs.rename(temp, SESSION_FILE);
-    } catch (error) {
-      await fs.rm(temp, { force: true }).catch(() => {});
-      throw error;
-    }
-  });
-  librarySessionPersistQueue = pending.catch(() => {});
-  return pending;
-}
-
-/**
- * Clear stored Library cookies, SSO links, and all in-memory caches.
- */
-export async function clearLibrarySession() {
-  jar = [];
-  jarLoaded = true;
-  sessionLinks = {};
-  overviewCache = null;
-  overviewInFlight = null;
-  downloadsCache = null;
+/** @internal Start each test without anything kept from the last one. */
+export function __clearLibraryCachesForTests() {
   catalogCache.clear();
   facetCache.clear();
   availabilityCache.clear();
@@ -491,172 +320,10 @@ export async function clearLibrarySession() {
   itemDetailCache.clear();
   marcCache.clear();
   databasesCache.clear();
-  await fs.rm(SESSION_FILE, { force: true }).catch(() => {});
-}
-
-async function httpRequestWithCookies(
-  rawUrl,
-  {
-    method = "GET",
-    headers = {},
-    body = undefined,
-    maxRedirects = 6,
-    allowHttpLib1 = false,
-    timeoutMs = 15_000,
-    useCookies = true,
-  } = {},
-) {
-  let current = new URL(rawUrl);
-  if (!isAllowedLibraryUrl(current, { allowHttpLib1 })) {
-    throw libraryError(
-      `Disallowed library URL host: ${current.hostname}`,
-      "LIBRARY_HOST_DISALLOWED",
-      400,
-    );
-  }
-
-  let currentMethod = method;
-  let currentBody = body;
-  let cookiesChanged = false;
-
-  for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    const reqHeaders = {
-      "User-Agent": USER_AGENT,
-      Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-      ...headers,
-    };
-    if (useCookies) {
-      const cookieHdr = cookieHeaderForUrl(current);
-      if (cookieHdr) reqHeaders.Cookie = cookieHdr;
-    }
-
-    const res = await fetch(current, {
-      method: currentMethod,
-      headers: reqHeaders,
-      body: currentBody,
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-
-    if (useCookies && storeResponseCookies(res, current)) {
-      cookiesChanged = true;
-    }
-
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const location = res.headers.get("location");
-      if (!location) return { response: res, finalUrl: current, cookiesChanged };
-      const next = new URL(location, current);
-      if (!isAllowedLibraryUrl(next, { allowHttpLib1 })) {
-        return { response: res, finalUrl: current, externalRedirect: next, cookiesChanged };
-      }
-      void res.body?.cancel().catch(() => {});
-      if (res.status === 303 || ((res.status === 301 || res.status === 302) && currentMethod === "POST")) {
-        currentMethod = "GET";
-        currentBody = undefined;
-      }
-      current = next;
-      continue;
-    }
-
-    return { response: res, finalUrl: current, cookiesChanged };
-  }
-
-  throw libraryError("Too many redirects from library server.", "LIBRARY_REDIRECT_LIMIT", 502);
 }
 
 // ---------------------------------------------------------------------------
-// Authenticated SSO initialization (library.nutc.edu.tw)
-
-function needsLibraryRelogin(finalUrl, html = "") {
-  const pathLower = String(finalUrl?.pathname || "").toLowerCase();
-  if (
-    pathLower.includes("/sso/errorpage.aspx") ||
-    pathLower.includes("/login") ||
-    pathLower.includes("sess_exceed")
-  ) {
-    return true;
-  }
-  if (/Server Error in|Object reference not set|尚未登入|請先由eportal登入/i.test(html)) {
-    return true;
-  }
-  return false;
-}
-
-let handoffProvider = () => createModuleHandoff("library");
-
-/** @internal Test hook to avoid launching live Chromium against `.eportal-profile/`. */
-export function __setHandoffProviderForTests(fn) {
-  handoffProvider = typeof fn === "function" ? fn : () => createModuleHandoff("library");
-}
-
-async function establishLibrarySession() {
-  await loadLibrarySessionFromDisk();
-  const handoff = await handoffProvider();
-  if (!handoff || handoff.type !== "get" || !handoff.url) {
-    throw libraryError(
-      "Unable to establish Library SSO handoff from ePortal.",
-      "EPORTAL_HANDOFF_UNAVAILABLE",
-      502,
-    );
-  }
-
-  const { response: landingRes, finalUrl: landingUrl } =
-    await httpRequestWithCookies(handoff.url, { maxRedirects: 8, timeoutMs: 20_000 });
-  const landingHtml = await landingRes.text();
-
-  if (needsLibraryRelogin(landingUrl, landingHtml)) {
-    throw libraryError(
-      "Library SSO handoff was rejected. Sign in to Server ePortal again.",
-      "EPORTAL_LOGIN_REQUIRED",
-      401,
-    );
-  }
-
-  sessionLinks = {
-    ...sessionLinks,
-    ...parseLibraryPortalLinks(landingHtml, landingUrl.toString()),
-  };
-  await persistLibrarySessionToDisk().catch(() => {});
-}
-
-async function ensureLibrarySession({ forceRefresh = false } = {}) {
-  await loadLibrarySessionFromDisk();
-  if (
-    !forceRefresh &&
-    hasHostCookies("library.nutc.edu.tw") &&
-    Object.keys(sessionLinks).length > 0
-  ) {
-    return;
-  }
-
-  if (!sessionInFlight) {
-    sessionInFlight = establishLibrarySession().finally(() => {
-      sessionInFlight = null;
-    });
-  }
-  await sessionInFlight;
-}
-
-async function fetchAuthenticatedLibraryPage(url) {
-  const load = async () => {
-    const result = await httpRequestWithCookies(url, { maxRedirects: 8, timeoutMs: 18_000 });
-    return { ...result, html: await result.response.text() };
-  };
-
-  await ensureLibrarySession();
-  let page = await load();
-  if (needsLibraryRelogin(page.finalUrl, page.html)) {
-    await ensureLibrarySession({ forceRefresh: true });
-    page = await load();
-  }
-  if (page.cookiesChanged) {
-    await persistLibrarySessionToDisk().catch(() => {});
-  }
-  return page;
-}
-
-// ---------------------------------------------------------------------------
-// Public fast HTTP catalog & databases endpoints
+// Public catalog and database endpoints
 
 function normalizeCatalogItemForPublic(item) {
   return { ...item, coverProxyUrl: toCoverProxyUrl("", item.isbn, item.title, item.author) };
@@ -1032,66 +699,14 @@ export async function warmLibraryCatalog() {
   }
 }
 
-/**
- * Warm the catalog, database directory, and (when a saved session already exists)
- * the download list in the background right after server start.
- */
-export async function warmLibraryWorkspace({ bootstrapFromPortal = false } = {}) {
-  try {
-    await Promise.allSettled([
-      warmLibraryCatalog(),
-      searchLibraryDatabases({ college: "全校" }),
-    ]);
-
-    await loadLibrarySessionFromDisk();
-    if (bootstrapFromPortal || hasHostCookies("library.nutc.edu.tw")) {
-      await getLibraryOverview();
-    }
-  } catch {
-    // Warmup is best-effort and must never fail server startup.
-  }
-}
-
-let libraryKeepaliveInFlight = null;
-
-/**
- * Keep the library's own ASP.NET session (EndNote downloads, recommendations) warm
- * against its idle timeout. Catalog search needs no session.
- */
-export async function keepLibrarySessionAlive({ eportalValid = false } = {}) {
-  if (libraryKeepaliveInFlight) return libraryKeepaliveInFlight;
-  libraryKeepaliveInFlight = (async () => {
-    await loadLibrarySessionFromDisk();
-    if (!hasHostCookies("library.nutc.edu.tw")) {
-      return { refreshed: false, libraryValid: false };
-    }
-
-    try {
-      const { response, finalUrl } = await httpRequestWithCookies(
-        `${LIBRARY_ORIGIN}/sso/dslist.aspx`,
-        { maxRedirects: 6, timeoutMs: 12_000 },
-      );
-      if (!needsLibraryRelogin(finalUrl, await response.text())) {
-        await persistLibrarySessionToDisk().catch(() => {});
-        return { refreshed: true, libraryValid: true };
-      }
-    } catch {
-      // Try a fresh sign-in below.
-    }
-
-    if (eportalValid) {
-      try {
-        await ensureLibrarySession({ forceRefresh: true });
-        return { refreshed: true, libraryValid: true };
-      } catch {
-        // The next page that needs the session reports why.
-      }
-    }
-    return { refreshed: false, libraryValid: false };
-  })().finally(() => {
-    libraryKeepaliveInFlight = null;
-  });
-  return libraryKeepaliveInFlight;
+/** Fill the catalog and database caches in the background right after server start. */
+export async function warmLibraryWorkspace() {
+  // Best-effort: never let warm-up fail server startup.
+  await Promise.allSettled([
+    warmLibraryCatalog(),
+    searchLibraryDatabases(),
+    fs.rm(RETIRED_SESSION_FILE, { force: true }),
+  ]);
 }
 
 async function fetchSanminEnrichment(isbn) {
@@ -1494,73 +1109,36 @@ export async function getLibraryCatalogMarc(rawId = "") {
   return result;
 }
 
-/**
- * Search/filter NUTC electronic databases (`DatabasesList.asp`) over fast HTTPS.
- */
-export async function searchLibraryDatabases({
-  q = "",
-  language = "",
-  college = "",
-  subject = "",
-  type = "",
-} = {}) {
+/** The school's electronic databases, narrowed by category and by words in their description. */
+export async function searchLibraryDatabases({ q = "", category = "" } = {}) {
+  const cleanCategory = String(category || "").trim();
+  if (cleanCategory && !Object.hasOwn(DATABASE_CATEGORIES, cleanCategory)) {
+    throw libraryError("未知的資料庫分類。", "LIBRARY_INVALID_PARAM", 400);
+  }
   const cleanQ = String(q || "").trim().slice(0, 120);
-  const cleanLang = String(language || "").trim().slice(0, 40);
-  const cleanCollege = String(college || "").trim().slice(0, 60);
-  const cleanSubject = String(subject || "").trim().slice(0, 60);
-  const cleanType = String(type || "").trim().slice(0, 60);
 
-  const form = new URLSearchParams();
-  if (cleanQ) form.set("Keyword", cleanQ);
-  if (cleanLang) form.set("Language", cleanLang);
-  if (cleanCollege) form.set("College", cleanCollege);
-  if (cleanSubject) form.set("Subject", cleanSubject);
-  if (cleanType) form.set("Type", cleanType);
-  if (![...form.keys()].length) {
-    form.set("College", "全校");
+  let databases = getCachedMap(databasesCache, cleanCategory);
+  if (!databases) {
+    databases = await fetchPrimoDatabases(cleanCategory);
+    // An empty list is more likely a hiccup than the truth.
+    if (databases.length) {
+      setCachedMap(databasesCache, cleanCategory, databases, DATABASES_TTL_MS, 20);
+    }
   }
 
-  const cacheKey = form.toString();
-  const cached = getCachedMap(databasesCache, cacheKey);
-  if (cached) return cached;
+  const words = cleanQ.toLowerCase().split(/\s+/).filter(Boolean);
+  const items = databases.filter((entry) => {
+    const haystack = `${entry.name} ${entry.publisher} ${entry.description}`.toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  });
+  return { filter: { q: cleanQ, category: cleanCategory }, count: items.length, items };
+}
 
-  const { response } = await httpRequestWithCookies(
-    `${LIBRARY_ORIGIN}/database/search/DatabasesList.asp`,
-    {
-      method: "POST",
-      useCookies: false,
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Referer: `${LIBRARY_ORIGIN}/database/search/indexDB.asp`,
-      },
-      body: form.toString(),
-      timeoutMs: 15_000,
-    },
-  );
-  if (!response.ok) {
-    throw libraryError(
-      `Database directory returned HTTP ${response.status}.`,
-      "LIBRARY_DB_UNAVAILABLE",
-      502,
-    );
-  }
-
-  const html = await response.text();
-  const items = parseDatabasesList(html);
-  const result = {
-    filter: {
-      q: cleanQ,
-      language: cleanLang,
-      college: cleanCollege || (!cleanQ && !cleanLang && !cleanSubject && !cleanType ? "全校" : ""),
-      subject: cleanSubject,
-      type: cleanType,
-    },
-    count: items.length,
-    items,
-  };
-
-  setCachedMap(databasesCache, cacheKey, result, DATABASES_TTL_MS, 40);
-  return result;
+/** Books the owner saved on the school's catalog, ready to add to this site's own list. */
+export async function getSchoolSavedBooks(getSavedRecords) {
+  const { ids, skipped } = await getSavedRecords();
+  const items = (await fetchPrimoRecords(ids)).map(normalizeCatalogItemForPublic);
+  return { items, skipped: skipped + ids.length - items.length };
 }
 
 function getCoverImageCache(key) {
@@ -2247,157 +1825,28 @@ export function prefetchCatalogCovers(items = []) {
 // ---------------------------------------------------------------------------
 // Overview & EndNote downloads
 
-async function loadEndnoteCatalog({ force = false } = {}) {
-  if (!force && downloadsCache && Date.now() < downloadsCache.expiresAt) {
-    return downloadsCache.items;
-  }
-  const { html } = await fetchAuthenticatedLibraryPage(
-    `${LIBRARY_ORIGIN}/sso/dslist.aspx`,
-  );
-  const items = parseEndnoteDownloads(html);
-  downloadsCache = { items, expiresAt: Date.now() + OVERVIEW_TTL_MS };
-  return items;
-}
-
-/**
- * Fetch the parts of the `/library` hub that need the library's own sign-in.
- * Loans, holds and rooms live on the school's new pages and are linked instead.
- */
-export async function getLibraryOverview({ force = false } = {}) {
-  if (!force && overviewCache && Date.now() < overviewCache.expiresAt) {
-    return overviewCache.data;
-  }
-  if (overviewInFlight) return overviewInFlight;
-
-  overviewInFlight = (async () => {
-    let downloads = [];
-    const sectionErrors = {};
-    try {
-      downloads = (await loadEndnoteCatalog({ force })).map(({ fid, title, platform }) => ({
-        fid,
-        title,
-        platform,
-        downloadPath: `/api/library/downloads/${encodeURIComponent(fid)}`,
-      }));
-    } catch (error) {
-      if (["EPORTAL_LOGIN_REQUIRED", "EPORTAL_PROFILE_BUSY"].includes(error?.code)) throw error;
-      sectionErrors.downloads = error?.message || "無法載入書目管理軟體清單。";
-    }
-
-    const data = { fetchedAt: new Date().toISOString(), downloads, sectionErrors };
-    // A failed list is worth retrying soon.
-    const ttl = sectionErrors.downloads ? 30_000 : OVERVIEW_TTL_MS;
-    overviewCache = { data, expiresAt: Date.now() + ttl };
-    return data;
-  })().finally(() => {
-    overviewInFlight = null;
-  });
-
-  return overviewInFlight;
-}
-
-/**
- * Stream an EndNote installer file (`dlfile.aspx`) resolved strictly from the
- * server's authenticated `dslist.aspx` catalog so raw `fk` keys aren't trusted
- * from client requests.
- */
-export async function downloadEndnoteFile(fid) {
-  const cleanFid = String(fid || "").trim();
-  if (!/^\d{1,20}$/.test(cleanFid)) {
-    throw libraryError("Invalid download id.", "LIBRARY_INVALID_PARAM", 400);
-  }
-
-  const items = await loadEndnoteCatalog();
-  const entry = items.find((item) => item.fid === cleanFid);
-  if (!entry) {
-    throw libraryError("找不到指定的下載項目。", "LIBRARY_NOT_FOUND", 404);
-  }
-
-  const dlUrl = `${LIBRARY_ORIGIN}/sso/dlfile.aspx?fid=${encodeURIComponent(entry.fid)}&fk=${encodeURIComponent(entry.fk)}`;
-  await ensureLibrarySession();
-  const { response } = await httpRequestWithCookies(dlUrl, {
-    maxRedirects: 6,
-    timeoutMs: 30_000,
-  });
-
-  if (!response.ok) {
-    throw libraryError(
-      `Download failed with HTTP ${response.status}.`,
-      "LIBRARY_DOWNLOAD_FAILED",
-      502,
-    );
-  }
-
-  const cd = String(response.headers.get("content-disposition") || "");
-  const fallbackName = `${entry.title.replace(/[^A-Za-z0-9._\-\u4e00-\u9fff]+/g, "_")}.zip`;
-  const filenameMatch = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
-  const safeName = filenameMatch
-    ? decodeURIComponent(filenameMatch[1].replace(/["\\/]/g, "").trim())
-    : fallbackName;
-
-  const buffer = Buffer.from(await response.arrayBuffer());
-  return {
-    filename: safeName || "endnote-download",
-    contentType: response.headers.get("content-type") || "application/octet-stream",
-    buffer,
-  };
-}
-
-/**
- * Resolve an allowlisted `/library/open/:key` destination to an authenticated SSO
- * redirect URL without exposing tickets in `/api/library/overview`.
- */
+/** Resolve an allowlisted `/library/open/:key` destination. */
 export async function resolveLibraryOpenTarget(key) {
   const cleanKey = String(key || "").trim();
-  if (Object.hasOwn(STATIC_OPEN_TARGETS, cleanKey)) {
-    return STATIC_OPEN_TARGETS[cleanKey];
-  }
-  if (!Object.hasOwn(SSO_OPEN_KEY_MAP, cleanKey)) {
-    throw libraryError("Unknown library destination.", "LIBRARY_INVALID_PARAM", 400);
-  }
-
-  await ensureLibrarySession({ forceRefresh: true });
-  const target = sessionLinks[SSO_OPEN_KEY_MAP[cleanKey]];
-  if (!target) {
-    throw libraryError(
-      "無法取得對應的圖書館 SSO 連結。",
-      "LIBRARY_OPEN_UNAVAILABLE",
-      502,
-    );
-  }
-  return target;
+  if (Object.hasOwn(STATIC_OPEN_TARGETS, cleanKey)) return STATIC_OPEN_TARGETS[cleanKey];
+  const databaseId = cleanKey.match(/^database-(\d+)$/)?.[1];
+  if (isPrimoRecordId(databaseId)) return fetchPrimoDatabaseUrl(databaseId);
+  throw libraryError("Unknown library destination.", "LIBRARY_INVALID_PARAM", 400);
 }
 
-function resolveLibraryErrorStatus(error) {
-  if (error?.statusCode) return error.statusCode;
-  if (error?.code === "EPORTAL_PROFILE_BUSY") return 409;
-  if (error?.code === "EPORTAL_LOGIN_REQUIRED") return 401;
-  return 502;
-}
-
-function sendLibraryFailure(
-  sendError,
-  res,
-  error,
-  fallbackMessage,
-  fallbackCode,
-  sendJson = null,
-) {
-  if (error?.code === "EPORTAL_PROFILE_BUSY" && typeof sendJson === "function") {
-    sendJson(res, 409, buildProfileBusyPayload(error));
-    return;
-  }
+function sendLibraryFailure(sendError, res, error, fallbackMessage, fallbackCode) {
   sendError(
     res,
-    resolveLibraryErrorStatus(error),
+    error?.statusCode || 502,
     error?.message || fallbackMessage,
     error?.code || fallbackCode,
   );
 }
 
 /**
- * Dispatch all `/api/library/*` and `/library/open/:key` routes using the shared
- * hybrid catalog/authenticated session service. Returns true if handled.
+ * Dispatch the catalog, database, favourites and cover routes under `/api/library/` and
+ * `/library/open/:key`. Returns true if handled. Pages that need the owner's login are in
+ * `library-account.js` and `library-site.js`.
  */
 export async function handleLibraryRequest(
   req,
@@ -2406,31 +1855,15 @@ export async function handleLibraryRequest(
   { sendJson, sendError, readJsonBody },
   deps = {},
 ) {
-  const dispatchFailure = (
-    errFn,
-    response,
-    error,
-    fallbackMessage,
-    fallbackCode,
-  ) =>
-    sendLibraryFailure(
-      errFn,
-      response,
-      error,
-      fallbackMessage,
-      fallbackCode,
-      sendJson,
-    );
   const {
-    overviewFn = getLibraryOverview,
     searchCatalogFn = searchLibraryCatalog,
     catalogAvailabilityFn = getLibraryCatalogAvailability,
     catalogItemFn = getLibraryCatalogItem,
     marcFn = getLibraryCatalogMarc,
     databasesFn = searchLibraryDatabases,
-    downloadFn = downloadEndnoteFile,
     coverFn = fetchLibraryCover,
     openTargetFn = resolveLibraryOpenTarget,
+    schoolFavoritesFn = () => getSchoolSavedBooks(libraryAccount.getSavedRecords),
     favoritesStore = null,
     favoritesListFn = null,
     favoritesAddFn = null,
@@ -2449,7 +1882,7 @@ export async function handleLibraryRequest(
       const items = await listFn();
       sendJson(res, 200, { ok: true, items: Array.isArray(items) ? items : [] });
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
@@ -2473,11 +1906,26 @@ export async function handleLibraryRequest(
       const saved = await addFn(body);
       sendJson(res, 200, { ok: true, ...saved });
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
         "Unable to save favorite book.",
+        "LIBRARY_FAVORITES_ERROR",
+      );
+    }
+    return true;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/library/favorites/school") {
+    try {
+      sendJson(res, 200, await schoolFavoritesFn());
+    } catch (error) {
+      sendLibraryFailure(
+        sendError,
+        res,
+        error,
+        "Unable to load the list saved on the school's catalog.",
         "LIBRARY_FAVORITES_ERROR",
       );
     }
@@ -2500,30 +1948,12 @@ export async function handleLibraryRequest(
       const result = await removeFn(id);
       sendJson(res, 200, { ok: true, ...result });
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
         "Unable to remove favorite book.",
         "LIBRARY_FAVORITES_ERROR",
-      );
-    }
-    return true;
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/library/overview") {
-    try {
-      const force = /^(1|true|yes)$/i.test(
-        String(url.searchParams.get("refresh") || ""),
-      );
-      sendJson(res, 200, await overviewFn({ force }));
-    } catch (error) {
-      dispatchFailure(
-        sendError,
-        res,
-        error,
-        "Unable to load NUTC Library overview.",
-        "LIBRARY_OVERVIEW_UNAVAILABLE",
       );
     }
     return true;
@@ -2548,7 +1978,7 @@ export async function handleLibraryRequest(
         }),
       );
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
@@ -2567,7 +1997,7 @@ export async function handleLibraryRequest(
         await catalogAvailabilityFn(url.searchParams.get("ids") || ""),
       );
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
@@ -2586,7 +2016,7 @@ export async function handleLibraryRequest(
         await catalogItemFn(url.searchParams.get("path") || ""),
       );
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
@@ -2607,7 +2037,7 @@ export async function handleLibraryRequest(
         ),
       );
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
@@ -2625,14 +2055,11 @@ export async function handleLibraryRequest(
         200,
         await databasesFn({
           q: url.searchParams.get("q") || "",
-          language: url.searchParams.get("language") || "",
-          college: url.searchParams.get("college") || "",
-          subject: url.searchParams.get("subject") || "",
-          type: url.searchParams.get("type") || "",
+          category: url.searchParams.get("category") || "",
         }),
       );
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
@@ -2674,39 +2101,12 @@ export async function handleLibraryRequest(
       });
       res.end(cover.buffer);
     } catch (error) {
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,
         "Cover image unavailable.",
         "LIBRARY_COVER_UNAVAILABLE",
-      );
-    }
-    return true;
-  }
-
-  const downloadMatch =
-    req.method === "GET" &&
-    url.pathname.match(/^\/api\/library\/downloads\/([^/]+)$/);
-  if (downloadMatch) {
-    try {
-      const fid = decodeURIComponent(downloadMatch[1]);
-      const file = await downloadFn(fid);
-      res.writeHead(200, {
-        "Content-Type": file.contentType,
-        "Content-Length": file.buffer.length,
-        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
-        "Cache-Control": "no-store, private",
-        "X-Content-Type-Options": "nosniff",
-      });
-      res.end(file.buffer);
-    } catch (error) {
-      dispatchFailure(
-        sendError,
-        res,
-        error,
-        "Unable to download software file.",
-        "LIBRARY_DOWNLOAD_FAILED",
       );
     }
     return true;
@@ -2724,15 +2124,7 @@ export async function handleLibraryRequest(
       });
       res.end();
     } catch (error) {
-      if (error?.code === "EPORTAL_LOGIN_REQUIRED") {
-        res.writeHead(302, {
-          Location: "/server-login/?force=1&next=%2Flibrary",
-          "Cache-Control": "no-store",
-        });
-        res.end();
-        return true;
-      }
-      dispatchFailure(
+      sendLibraryFailure(
         sendError,
         res,
         error,

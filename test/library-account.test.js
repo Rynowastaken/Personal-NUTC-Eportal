@@ -6,12 +6,16 @@ import os from "node:os";
 import path from "node:path";
 import {
   LIBRARY_LOGIN_URL,
+  LIBRARY_SITE_ORIGIN,
+  buildHoldRequest,
   createLibraryAccount,
   handleLibraryAccountRequest,
   parseFines,
+  parseHoldForm,
   parseIlsDate,
   parseLoans,
   parseNotices,
+  parseRenewals,
   parseRequests,
   readPatronToken,
   withLoginDomain,
@@ -73,9 +77,10 @@ function fakeBrowser({ onOpen, onClick = () => {} }) {
       },
       url: () => page.address,
       goto: async (url) => {
-        assert.equal(url, LIBRARY_LOGIN_URL);
-        await onOpen(page, browser);
+        assert.ok(url === LIBRARY_LOGIN_URL || url.startsWith(`${LIBRARY_SITE_ORIGIN}/OrderRoom2026/Saml/`), url);
+        await onOpen(page, browser, url);
       },
+      context: () => ({ cookies: async () => [{ name: "ASP.NET_SessionId", value: `s${browser.opened}` }] }),
       evaluate: async (fn) =>
         fn.name === "readStoredTokenInPage" ? page.token : structuredClone(page.step),
       locator: (selector) => {
@@ -162,6 +167,8 @@ test("loans are parsed, sorted and measured against today's date in Taiwan", () 
     [["已逾期", -1, true], ["明天到期", 1, false], ["晚還的書 & 其他", 8, false], ["（無題名）", null, false]],
   );
   assert.deepEqual(loans[2], {
+    id: "",
+    renewable: false,
     title: "晚還的書 & 其他",
     author: "作者",
     dueDate: "2027-03-01",
@@ -452,6 +459,229 @@ test("disconnecting deletes the saved login even while data is loading", async (
   assert.deepEqual(await account.getOverview(), { connected: false, expired: false });
 });
 
+const RECORD = "991004226549710126";
+const LOAN_LIST = {
+  loans: {
+    loan: [
+      { loanid: "11", title: "可續借", duedate: "20270222", renew: "Y" },
+      { loanid: "12", title: "不可續借", duedate: "20270223", renew: "N" },
+    ],
+  },
+};
+const REQUEST_LIST = {
+  holds: { hold: [{ requestid: "21", title: "可取消", cancel: "Y" }, { requestid: "22", title: "處理中", cancel: "N" }] },
+};
+
+/** A connected account whose changes are answered by `onChange`; every change is recorded. */
+async function accountWithChanges(onChange, { profileDir = newProfileDir(), reads = () => null } = {}) {
+  const changes = [];
+  const browser = fakeBrowser({ onOpen: signedIn });
+  const account = createLibraryAccount({
+    profileDir,
+    openContext: browser.openContext,
+    fetchFn: async (url, init = {}) => {
+      const change = init.method === "POST" || /renew_all_loans/.test(url);
+      if (change) {
+        changes.push({ path: new URL(url).pathname, body: init.body ? JSON.parse(init.body) : null });
+        return onChange(url, init);
+      }
+      const custom = reads(url);
+      if (custom) return custom;
+      if (url.includes("/loans?")) return reply(LOAN_LIST);
+      return reply(url.includes("/requests?") ? REQUEST_LIST : {});
+    },
+    timing,
+  });
+  await connect(account);
+  return { account, changes, browser };
+}
+
+test("a renewal is sent once and answers with the school's result", async () => {
+  const { account, changes } = await accountWithChanges(() =>
+    reply({ loans: { loan: [{ id: "11", renewed: "Y", duedate: "20270308", duehour: "2359" }] } }),
+  );
+  assert.deepEqual(await account.renewLoan("11"), {
+    results: [{ id: "11", title: "可續借", result: "renewed", status: "", dueDate: "2027-03-08", dueTime: "23:59" }],
+  });
+  assert.deepEqual(changes, [{ path: "/primaws/rest/priv/myaccount/renew_loans", body: { id: "11" } }]);
+
+  // A book the school does not offer to renew, or one that is not on loan, is never sent.
+  await assert.rejects(() => account.renewLoan("12"), (error) => error.code === "LIBRARY_ACTION_REFUSED");
+  await assert.rejects(() => account.renewLoan("99"), (error) => error.code === "LIBRARY_ACTION_INVALID");
+  await assert.rejects(() => account.renewLoan(""), (error) => error.code === "LIBRARY_ACTION_INVALID");
+  assert.equal(changes.length, 1);
+
+  await account.renewAllLoans();
+  assert.match(changes[1].path, /renew_all_loans$/);
+});
+
+test("renewal results separate renewed, waiting and refused loans", () => {
+  const results = parseRenewals({
+    loans: { loan: [{ id: "1", renewed: "Y" }, { id: "2", renewed: "P" }, { id: "3", renewed: "N", loanstatus: "已達上限" }] },
+  });
+  assert.deepEqual(results.map((r) => [r.id, r.result, r.status]), [
+    ["1", "renewed", ""],
+    ["2", "pending", ""],
+    ["3", "refused", "已達上限"],
+  ]);
+});
+
+test("a change with an unclear answer is reported as unknown and never repeated", async () => {
+  for (const answer of [
+    () => {
+      throw new Error("socket closed");
+    },
+    () => new Response("<html>", { status: 502 }),
+    () => new Response(JSON.stringify({ status: "failed", "reply-text": "x" }), { status: 500 }),
+    () => reply({}),
+  ]) {
+    const { account, changes } = await accountWithChanges(answer);
+    await assert.rejects(
+      () => account.renewLoan("11"),
+      (error) => error.code === "LIBRARY_ACTION_UNKNOWN" && error.statusCode === 504,
+    );
+    assert.equal(changes.length, 1);
+  }
+});
+
+test("a rejected login or a refusal is passed on without sending the change again", async () => {
+  const signedOut = await accountWithChanges(rejected);
+  await assert.rejects(() => signedOut.account.renewLoan("11"), (error) => error.code === "LIBRARY_ACTION_NOT_SENT");
+  assert.equal(signedOut.changes.length, 1);
+
+  const refused = await accountWithChanges(() => reply(null, { status: "failed", "reply-text": "已有人預約" }));
+  await assert.rejects(
+    () => refused.account.renewLoan("11"),
+    (error) => error.code === "LIBRARY_ACTION_REFUSED" && /學校沒有接受：已有人預約/.test(error.message),
+  );
+  assert.equal(refused.changes.length, 1);
+});
+
+test("two changes cannot overlap, and requests are cancelled only when the school allows it", async () => {
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { account, changes } = await accountWithChanges(async () => {
+    await held;
+    return reply({});
+  });
+  const first = account.cancelRequest("21");
+  await assert.rejects(() => account.cancelRequest("21"), (error) => error.code === "LIBRARY_ACTION_BUSY");
+  release();
+  assert.deepEqual(await first, { ok: true });
+  assert.deepEqual(changes, [
+    { path: "/primaws/rest/priv/myaccount/cancel_requests", body: { request_id: "21", request_type: "holds" } },
+  ]);
+  await assert.rejects(() => account.cancelRequest("22"), (error) => error.code === "LIBRARY_ACTION_REFUSED");
+  assert.equal(changes.length, 1);
+});
+
+const HOLD_LINK = `/primaws/rest/priv/ILSServices/titleServices/${RECORD}/svcId/77/hold?x=1`;
+const HOLD_FORM = {
+  "services-arr": {
+    services: [
+      {
+        "groups-list-map": [
+          {
+            requestType: "hold",
+            pickupInstitution: [{ key: "886NUTC_INST" }],
+            pickupLocation: [
+              { key: "SM$$LIBRARY###1", value: "三民總館" },
+              { key: "HOME$$USER_HOME_ADDRESS", value: "寄到家" },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+};
+const holdReads = (offers) => (url) => {
+  if (url.includes("/getPhysicalService/")) return new Response(JSON.stringify({ physicalServiceId: "77" }));
+  if (url.includes("/svcId/77/hold")) return new Response(JSON.stringify(HOLD_FORM));
+  if (url.includes("/svcId/77?")) return new Response(JSON.stringify({ data: { serviceinfo: offers } }));
+  return null;
+};
+
+test("a hold is offered, checked and sent the way the catalog's own form does it", async () => {
+  const { account, changes } = await accountWithChanges(() => reply({}), {
+    reads: holdReads([{ type: "AlmaRequest", allowed: "Y", "link-to-service": HOLD_LINK }]),
+  });
+  assert.deepEqual(await account.getHoldOptions(RECORD), {
+    offered: true,
+    pickups: [{ key: "SM$$LIBRARY###1", label: "三民總館" }],
+  });
+  await assert.rejects(
+    () => account.placeHold({ id: RECORD, pickup: "HOME$$USER_HOME_ADDRESS" }),
+    (error) => error.code === "LIBRARY_ACTION_INVALID",
+  );
+  await assert.rejects(() => account.placeHold({ id: "../x" }), (error) => error.code === "LIBRARY_ACTION_INVALID");
+  assert.equal(changes.length, 0);
+
+  assert.deepEqual(await account.placeHold({ id: RECORD, pickup: "SM$$LIBRARY###1", comment: " 麻煩了 " }), { ok: true });
+  assert.equal(changes.length, 1);
+  assert.deepEqual(
+    changes[0].body,
+    buildHoldRequest({ recordId: RECORD, pickup: "SM$$LIBRARY###1", institution: "886NUTC_INST", comment: "麻煩了" }),
+  );
+  assert.equal(changes[0].body.pickupLocation, "SM");
+  assert.equal(changes[0].body.pickupType, "LIBRARY");
+});
+
+test("no hold is placed when the school offers none or points somewhere else", async () => {
+  for (const [offers, elsewhere] of [
+    [[], false],
+    [[{ type: "AlmaRequest", allowed: "N", "link-to-service": HOLD_LINK }], false],
+    [[{ type: "AlmaRequest", allowed: "Y", "link-to-service": "https://elsewhere.example/hold" }], true],
+  ]) {
+    const { account, changes } = await accountWithChanges(() => reply({}), { reads: holdReads(offers) });
+    assert.deepEqual(await account.getHoldOptions(RECORD), { offered: false, elsewhere });
+    await assert.rejects(
+      () => account.placeHold({ id: RECORD, pickup: "SM$$LIBRARY###1" }),
+      (error) => error.code === "LIBRARY_ACTION_REFUSED",
+    );
+    assert.equal(changes.length, 0);
+  }
+  assert.equal(parseHoldForm({}), null);
+});
+
+test("saved records are listed once, without other libraries' ids", async () => {
+  const { account } = await accountWithChanges(() => assert.fail("nothing to change"), {
+    reads: (url) =>
+      url.includes("/priv/favorites?")
+        ? new Response(JSON.stringify({ records: [{ recordId: `alma${RECORD}` }, { recordId: "cdi_1" }] }))
+        : null,
+  });
+  assert.deepEqual(await account.getSavedRecords(), { ids: [RECORD], skipped: 1 });
+});
+
+test("room and download pages share the login, one session per service, until disconnected", async () => {
+  const seen = [];
+  const browser = fakeBrowser({
+    onOpen: (page, b, url) => {
+      if (url === LIBRARY_LOGIN_URL) return signedIn(page, b);
+      const service = new URL(url).searchParams.get("service");
+      seen.push(service);
+      page.show(`${LIBRARY_SITE_ORIGIN}/OrderRoom2026/${service === "space" ? "SpaceMenu" : "dslist"}.aspx`);
+    },
+  });
+  const account = createLibraryAccount({ profileDir: newProfileDir(), openContext: browser.openContext, fetchFn: okFetch, timing });
+  await assert.rejects(() => account.openSite("space"), (error) => error.code === "LIBRARY_ACCOUNT_NOT_CONNECTED");
+  await connect(account);
+
+  const [one, two] = await Promise.all([account.openSite("space"), account.openSite("space")]);
+  assert.equal(one, two);
+  assert.match(one.get("ASP.NET_SessionId"), /^s\d+$/);
+  await account.openSite("endnote");
+  assert.deepEqual(seen, ["space", "endnote"]);
+  assert.notEqual(await account.openSite("space", { force: true }), one);
+  assert.deepEqual(seen, ["space", "endnote", "space"]);
+
+  await account.disconnect();
+  await assert.rejects(() => account.openSite("space"), (error) => error.code === "LIBRARY_ACCOUNT_NOT_CONNECTED");
+  assert.equal(seen.length, 3);
+});
+
 test("account routes need JSON for changes and keep unexpected errors private", async () => {
   const calls = [];
   const account = {
@@ -462,8 +692,13 @@ test("account routes need JSON for changes and keep unexpected errors private", 
       throw new Error("secret detail");
     },
     disconnect: async () => (calls.push(["disconnect"]), {}),
+    renewLoan: async (id) => (calls.push(["renew", id]), { results: [] }),
+    renewAllLoans: async () => (calls.push(["renew all"]), { results: [] }),
+    cancelRequest: async (id) => (calls.push(["cancel", id]), { ok: true }),
+    placeHold: async (input) => (calls.push(["hold", input]), { ok: true }),
+    getHoldOptions: async (id) => (calls.push(["options", id]), { offered: false }),
   };
-  const request = async (method, target, headers = {}) => {
+  const request = async (method, target, headers = {}, body = {}) => {
     const out = {};
     out.handled = await handleLibraryAccountRequest(
       { method, headers },
@@ -472,7 +707,7 @@ test("account routes need JSON for changes and keep unexpected errors private", 
       {
         sendJson: (_res, status, body) => Object.assign(out, { status, body }),
         sendError: (_res, status, message, code) => Object.assign(out, { status, message, code }),
-        readJsonBody: async () => ({}),
+        readJsonBody: async () => body,
       },
       account,
     );
@@ -491,6 +726,25 @@ test("account routes need JSON for changes and keep unexpected errors private", 
   const failed = await request("POST", "/api/library/account/login/action", asJson);
   assert.equal(failed.status, 500);
   assert.doesNotMatch(failed.message, /secret/);
+
+  calls.length = 0;
+  for (const path of ["renew", "requests/cancel", "holds"]) {
+    assert.equal((await request("GET", `/api/library/account/${path}`)).handled, false);
+    assert.equal((await request("POST", `/api/library/account/${path}`)).status, 415);
+  }
+  assert.deepEqual(calls, []);
+  await request("POST", "/api/library/account/renew", asJson, { id: "11" });
+  await request("POST", "/api/library/account/renew", asJson, { all: true });
+  await request("POST", "/api/library/account/requests/cancel", asJson, { id: "21" });
+  await request("POST", "/api/library/account/holds", asJson, { id: RECORD, pickup: "SM" });
+  await request("GET", `/api/library/account/holds/options?id=${RECORD}`);
+  assert.deepEqual(calls, [
+    ["renew", "11"],
+    ["renew all"],
+    ["cancel", "21"],
+    ["hold", { id: RECORD, pickup: "SM" }],
+    ["options", RECORD],
+  ]);
 
   assert.equal((await request("GET", "/api/library/account/disconnect")).handled, false);
   assert.equal((await request("GET", "/api/library/accounts")).handled, false);

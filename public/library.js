@@ -74,17 +74,19 @@
     ["ISSN", "ISSN"],
   ];
 
+  /** Label and the school's category name; the first one lists everything. */
   const DB_FILTERS = [
-    { label: "全校資料庫", params: { college: "全校" } },
-    { label: "中文資料庫", params: { language: "中文" } },
-    { label: "西文資料庫", params: { language: "西文" } },
-    { label: "日文資料庫", params: { language: "日文" } },
-    { label: "論文比對", params: { q: "論文比對" } },
-    { label: "資訊與流通", params: { college: "資訊與流通學院" } },
-    { label: "商學院", params: { college: "商學院" } },
-    { label: "設計學院", params: { college: "設計學院" } },
-    { label: "語文學院", params: { college: "語文學院" } },
-    { label: "中護健康", params: { college: "中護健康學院" } },
+    ["全部資料庫", ""],
+    ["中文", "中文"],
+    ["英文", "英文"],
+    ["日文", "日文"],
+    ["論文比對", "論文比對"],
+    ["資訊與流通", "資訊與流通學院"],
+    ["商學院", "商學院"],
+    ["設計學院", "設計學院"],
+    ["語文學院", "語文學院"],
+    ["中護健康", "中護健康學院"],
+    ["智慧產業", "智慧產業學院"],
   ];
 
   // ---------------------------------------------------------------------------
@@ -246,9 +248,24 @@
   }
 
   const state = {
-    overview: null,
-    overviewError: null,
-    overviewLoading: false,
+    downloads: null,
+    downloadsError: null,
+    downloadsLoading: false,
+
+    rooms: {
+      kind: "carrel",
+      screen: "1",
+      month: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 7),
+      day: "",
+      calendar: null,
+      loading: false,
+      loaded: false,
+      error: null,
+      bookings: null,
+      bookingsLoading: false,
+      bookingsLoaded: false,
+      bookingsError: null,
+    },
 
     // Loans and holds stay in memory; they are never written to the page snapshot.
     account: null,
@@ -291,7 +308,7 @@
     dbError: "",
   };
 
-  const LIBRARY_SNAPSHOT_KEY = "nutc.library.snapshot.v2";
+  const LIBRARY_SNAPSHOT_KEY = "nutc.library.snapshot.v3";
   const LIBRARY_SNAPSHOT_TTL_MS = 30 * 60_000;
   const BOOK_DETAIL_CLIENT_TTL_MS = 2 * 60_000;
   const clientBookDetailCache = new Map();
@@ -327,7 +344,6 @@
           LIBRARY_SNAPSHOT_KEY,
           JSON.stringify({
             savedAt: Date.now(),
-            overview: state.overview || null,
             favorites: state.favoritesLoaded ? state.favorites : null,
             defaultCatalog: defaultCatalog
               ? { key: defaultCatalogKey, value: defaultCatalog }
@@ -352,9 +368,6 @@
         sessionStorage.removeItem(LIBRARY_SNAPSHOT_KEY);
         return;
       }
-      if (snap.overview && typeof snap.overview === "object") {
-        state.overview = snap.overview;
-      }
       if (Array.isArray(snap.favorites)) {
         syncFavoritesState(snap.favorites);
         state.favoritesLoaded = true;
@@ -373,26 +386,17 @@
     }
   }
 
-  async function loadOverview({ force = false, silent = false } = {}) {
-    if (state.overviewLoading && !force) return;
-    if (!silent) {
-      state.overviewLoading = true;
-      state.overviewError = null;
-    }
+  async function loadDownloads() {
+    if (state.downloadsLoading) return;
+    state.downloadsLoading = true;
+    state.downloadsError = null;
     try {
-      const res = await apiJson(`/api/library/overview${force ? "?refresh=1" : ""}`);
-      state.overview = res;
-      state.overviewError = null;
-      scheduleLibrarySnapshotSave();
+      state.downloads = (await apiJson("/api/library/downloads")).files;
     } catch (error) {
-      if (error?.status === 401 || error?.code === "EPORTAL_LOGIN_REQUIRED") {
-        clearLibrarySnapshot();
-      }
-      if (!silent || !state.overview) {
-        state.overviewError = error;
-      }
+      state.downloadsError = error;
     } finally {
-      if (!silent) state.overviewLoading = false;
+      state.downloadsLoading = false;
+      renderIfOn("resources");
     }
   }
 
@@ -815,10 +819,7 @@
       if (q.trim()) {
         params.set("q", q.trim());
       } else {
-        const preset = DB_FILTERS[filterIdx]?.params || { college: "全校" };
-        for (const [k, v] of Object.entries(preset)) {
-          params.set(k, v);
-        }
+        params.set("category", DB_FILTERS[filterIdx]?.[1] || "");
       }
       const res = await apiJson(`/api/library/databases?${params}`);
       if (reqSeq !== dbRequestSeq) return;
@@ -913,6 +914,128 @@
     },
     h("div", { class: "dialog wide", id: "libDialog", tabindex: "-1" }),
   );
+
+  function openDialog(title, body, { closeLabel = "關閉", onClose = () => {} } = {}) {
+    if (!activeModal) lastFocused = document.activeElement;
+    const dialog = modalEl.querySelector("#libDialog");
+    replaceNodes(
+      dialog,
+      h(
+        "div",
+        { class: "dialog-head" },
+        h("h2", { class: "dialog-title" }, title),
+        h(
+          "button",
+          { class: "dialog-close", type: "button", "aria-label": closeLabel, onclick: closeModal },
+          icon("x"),
+        ),
+      ),
+      body,
+    );
+    modalEl.hidden = false;
+    document.documentElement.classList.add("modal-open");
+    activeModal = modalEl;
+    onModalClose = onClose;
+    dialog.focus({ preventScroll: true });
+  }
+
+  function postJson(path, body) {
+    return apiJson(path, { method: "POST", body: JSON.stringify(body) });
+  }
+
+  function summaryList(entries) {
+    return h(
+      "dl",
+      { class: "summary-list" },
+      entries.filter(([, value]) => value).map(([label, value]) => [h("dt", null, label), h("dd", null, value)]),
+    );
+  }
+
+  function outcome(tone, message, details = null) {
+    return [
+      h("div", { class: `notice ${tone}` }, icon(tone === "success" ? "check" : "alert"), h("span", null, message)),
+      details,
+      h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onclick: closeModal }, "關閉")),
+    ].filter(Boolean);
+  }
+
+  const NEEDS_ACCOUNT = ["LIBRARY_ACCOUNT_NOT_CONNECTED", "LIBRARY_ACCOUNT_EXPIRED"];
+
+  /** What a dialog shows when it could not even start. */
+  function failure(error, retry) {
+    const connect = NEEDS_ACCOUNT.includes(error?.code);
+    return [
+      h(
+        "div",
+        { class: connect ? "notice" : "notice danger" },
+        icon(connect ? "lock" : "alert"),
+        h("span", null, error?.message || "目前無法連線到學校的系統，請稍後再試。"),
+      ),
+      h(
+        "div",
+        { class: "actions" },
+        h("button", { class: "btn", type: "button", onclick: closeModal }, "關閉"),
+        h(
+          "button",
+          { class: "btn primary", type: "button", onclick: connect ? openAccountLogin : () => void retry() },
+          connect ? "連接圖書館帳號" : "重試",
+        ),
+      ),
+    ];
+  }
+
+  function actionRow({ confirmLabel, cancelLabel = "不要", onCancel = closeModal, onConfirm }) {
+    return h(
+      "div",
+      { class: "actions" },
+      h("button", { class: "btn", type: "button", onclick: onCancel }, cancelLabel),
+      h(
+        "button",
+        {
+          class: "btn primary",
+          type: "button",
+          onclick: (event) => {
+            event.currentTarget.disabled = true;
+            void onConfirm();
+          },
+        },
+        confirmLabel,
+      ),
+    );
+  }
+
+  /** Ask first, send once, then show the school's answer. `run` returns a message or `outcome` nodes. */
+  function openActionDialog({ title, content, confirmLabel, run, onError = () => {} }) {
+    const body = h("div", { class: "dialog-body", "aria-live": "polite" });
+    replaceNodes(
+      body,
+      content,
+      actionRow({
+        confirmLabel,
+        onConfirm: async () => {
+          replaceNodes(
+            body,
+            h("div", { class: "loading account-login-bar" }),
+            h("p", { class: "meta" }, "正在送到學校，請不要關閉頁面…"),
+          );
+          try {
+            const reply = await run();
+            replaceNodes(body, ...(Array.isArray(reply) ? reply : outcome("success", reply)));
+          } catch (error) {
+            onError(error);
+            replaceNodes(body, ...outcome("danger", error?.message || "無法確認結果，請重新整理後再查看。"));
+          }
+        },
+      }),
+    );
+    openDialog(title, body);
+  }
+
+  /** The connect panel, when that is what stands between the owner and a page. */
+  function renderAccountGate(error) {
+    if (!NEEDS_ACCOUNT.includes(error?.code)) return null;
+    return renderAccountIntro({ expired: error.code === "LIBRARY_ACCOUNT_EXPIRED" });
+  }
 
   /** Accessible, animated theme-glass listbox replacing native select popups. */
   function createSelect({
@@ -1641,6 +1764,7 @@
       class: "book-modal-inline-panel",
       hidden: true,
     });
+    const canHold = RECORD_ID.test(titleId) && holdings.length > 0;
     const marcBtn = titleId
       ? h(
           "button",
@@ -1705,18 +1829,25 @@
           h(
             "a",
             {
-              class: "btn primary",
+              class: canHold ? "btn" : "btn primary",
               href: detail.officialUrl || item.officialUrl,
               target: "_blank",
               rel: "noopener",
             },
             icon("external"),
-            detail.availabilityStatus === "online"
-              ? "到館藏系統線上閱讀"
-              : holdings.length
-                ? "到館藏系統預約"
-                : "在館藏系統開啟",
+            detail.availabilityStatus === "online" ? "到館藏系統線上閱讀" : "在館藏系統開啟",
           ),
+          canHold
+            ? h(
+                "button",
+                {
+                  class: "btn primary",
+                  type: "button",
+                  onclick: () => openHoldDialog({ ...item, ...detail, id: titleId }),
+                },
+                "預約",
+              )
+            : null,
           h(
             "button",
             { class: "btn", type: "button", onclick: closeModal },
@@ -1897,7 +2028,7 @@
             menuBtn.setAttribute("aria-expanded", "false");
             clientCatalogCache.clear();
             clientBookDetailCache.clear();
-            await Promise.all([loadFavorites(), loadOverview({ force: true })]);
+            await loadFavorites();
             render();
           },
         },
@@ -1907,13 +2038,13 @@
       h(
         "a",
         {
-          href: "/go/library",
+          href: `${BASE}/open/home`,
           target: "_blank",
           rel: "noopener",
           role: "menuitem",
         },
         icon("external"),
-        "在官方圖書館開啟",
+        "圖書館官方網站",
       ),
       h("div", { class: "menu-sep" }),
       h(
@@ -1960,92 +2091,6 @@
     );
   }
 
-  let busyRetryTimer = null;
-  let busyRetryCount = 0;
-  const MAX_BUSY_AUTO_RETRIES = 6;
-
-  function clearBusyRetryTimer() {
-    if (busyRetryTimer) {
-      clearTimeout(busyRetryTimer);
-      busyRetryTimer = null;
-    }
-  }
-
-  window.addEventListener("pagehide", clearBusyRetryTimer);
-
-  async function retryLibraryAfterBusy() {
-    await loadOverview({ force: true });
-    if (!state.overviewError) busyRetryCount = 0;
-    render();
-  }
-
-  /** EndNote downloads are the only part of this page that needs the Server ePortal login. */
-  function renderDownloadsError(error) {
-    const loginRequired =
-      error?.status === 401 || error?.code === "EPORTAL_LOGIN_REQUIRED";
-    const busy =
-      error?.status === 409 ||
-      error?.code === "EPORTAL_PROFILE_BUSY" ||
-      /currently in use/i.test(String(error?.message || ""));
-    const bridgeActive =
-      busy && (Boolean(error?.loginBridge?.active) || error?.busyReason === "login-bridge");
-
-    if (busy && !bridgeActive && !busyRetryTimer && busyRetryCount < MAX_BUSY_AUTO_RETRIES) {
-      busyRetryCount += 1;
-      const delayMs = Math.min(5000, Math.max(3000, Number(error?.retryAfterMs) || 3500));
-      busyRetryTimer = window.setTimeout(() => {
-        busyRetryTimer = null;
-        void retryLibraryAfterBusy();
-      }, delayMs);
-    }
-
-    const message = loginRequired
-      ? "下載 EndNote 需要 Server ePortal 登入，目前的登入已逾期。"
-      : bridgeActive
-        ? "目前有正在進行的 Server ePortal 登入，請先完成登入。"
-        : busy
-          ? "Server ePortal 正在忙碌，請稍候自動重試。"
-          : error?.message || "無法載入軟體下載清單。";
-
-    let action;
-    if (loginRequired) {
-      action = h(
-        "a",
-        { class: "btn small primary", href: "/server-login/?force=1&next=%2Flibrary" },
-        "登入 Server ePortal",
-      );
-    } else if (bridgeActive) {
-      action = h(
-        "a",
-        { class: "btn small primary", href: "/server-login/?next=%2Flibrary" },
-        "繼續登入 ePortal",
-      );
-    } else {
-      action = h(
-        "button",
-        {
-          class: "btn small",
-          type: "button",
-          onclick: async () => {
-            clearBusyRetryTimer();
-            busyRetryCount = 0;
-            await retryLibraryAfterBusy();
-          },
-        },
-        icon("refresh"),
-        busy ? "立即重試" : "重試",
-      );
-    }
-
-    return h(
-      "div",
-      { class: `notice${loginRequired || bridgeActive ? "" : " danger"}`, style: "align-items:center" },
-      icon(loginRequired || bridgeActive ? "lock" : "alert"),
-      h("span", { style: "flex:1" }, message),
-      action,
-    );
-  }
-
   // ---------------------------------------------------------------------------
   // Book Row helper
 
@@ -2064,20 +2109,19 @@
     return h(
       "div",
       { class: "service-grid" },
-      services.map(([key, title, sub, ic]) =>
-        h(
+      services.map(([key, title, sub, ic]) => {
+        // A page of this site opens here; anything else is a school page in a new tab.
+        const local = NAV.some(([name]) => name === key);
+        return h(
           "a",
-          {
-            class: "service",
-            href: `${BASE}/open/${key}`,
-            target: "_blank",
-            rel: "noopener",
-          },
+          local
+            ? { class: "service", href: hrefFor(key) }
+            : { class: "service", href: `${BASE}/open/${key}`, target: "_blank", rel: "noopener" },
           h("div", { class: "service-icon" }, icon(ic)),
           h("div", { class: "service-title" }, title),
-          h("div", { class: "service-foot" }, icon("external"), sub),
-        ),
-      ),
+          h("div", { class: "service-foot" }, icon(local ? "right" : "external"), sub),
+        );
+      }),
     );
   }
 
@@ -2342,10 +2386,10 @@
       { class: "section" },
       h("div", { class: "section-head" }, h("h2", null, "常用服務")),
       renderServiceGrid([
-        ["account", "借閱、續借與預約", "Microsoft 365 登入", "book"],
-        ["rooms", "空間預約", "Microsoft 365 登入", "door"],
-        ["ejournals", "電子期刊", "期刊文獻檢索", "database"],
-        ["catalog", "官方館藏系統", "Ex Libris Primo", "compass"],
+        ["loans", "借閱、續借與預約", "查看到期日與罰款", "book"],
+        ["rooms", "空間預約", "研究小間與討論室", "door"],
+        ["ejournals", "電子期刊", "館藏系統期刊檢索", "database"],
+        ["catalog-site", "官方館藏系統", "Ex Libris Primo", "compass"],
       ]),
     );
 
@@ -2611,6 +2655,12 @@
           h(
             "div",
             { class: "mylist-hero-actions" },
+            h(
+              "button",
+              { class: "btn small", type: "button", onclick: openFavoritesImport },
+              icon("download"),
+              "匯入館藏系統的清單",
+            ),
             h(
               "a",
               {
@@ -3172,25 +3222,6 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Views: loans and rooms (/library/loans, /library/rooms)
-  // Both moved to school pages that need the student's own Microsoft 365 login.
-
-  function renderMovedServiceView({ title, message, services }) {
-    return h(
-      "div",
-      null,
-      h("div", { class: "hero" }, h("h1", null, title)),
-      h("div", { class: "notice" }, icon("external"), h("span", null, message)),
-      h("section", { class: "section" }, renderServiceGrid(services)),
-      h(
-        "p",
-        { class: "meta" },
-        "登入帳號為 s＋學號＋@ad1.nutc.edu.tw，密碼與 ePortal 相同。",
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
   // View: Loans, holds and fines from the owner's library account (/library/loans)
 
   const ACCOUNT_API = "/api/library/account";
@@ -3224,10 +3255,6 @@
     });
   }
 
-  function renderIfOnLoans() {
-    if (matchRoute(new URL(location.href))?.name === "loans") render();
-  }
-
   async function loadAccount({ refresh = false } = {}) {
     if (state.accountLoading) return;
     state.accountLoading = true;
@@ -3239,8 +3266,21 @@
     } finally {
       state.accountLoading = false;
       state.accountLoadedAt = Date.now();
-      renderIfOnLoans();
+      renderIfOn("loans");
     }
+  }
+
+  /** Rooms and downloads use the same login, so they start over when it changes. */
+  function forgetSignedInPages() {
+    Object.assign(state.rooms, {
+      calendar: null,
+      loaded: false,
+      error: null,
+      bookings: null,
+      bookingsLoaded: false,
+      bookingsError: null,
+    });
+    Object.assign(state, { downloads: null, downloadsError: null });
   }
 
   async function disconnectAccount() {
@@ -3250,19 +3290,18 @@
     try {
       state.account = await postAccount("/disconnect");
       state.accountError = "";
+      forgetSignedInPages();
     } catch (error) {
       state.accountError = error?.message || "無法中斷連接，請稍後再試。";
     } finally {
       state.accountLoading = false;
       state.accountLoadedAt = Date.now();
-      renderIfOnLoans();
+      renderIfOn("loans");
     }
   }
 
   /** Shows Microsoft's sign-in, one step at a time, inside this page. */
   function openAccountLogin() {
-    lastFocused = document.activeElement;
-    const dialog = modalEl.querySelector("#libDialog");
     const body = h("div", { class: "dialog-body account-login", "aria-live": "polite" });
     let token = "";
     let closed = false;
@@ -3380,8 +3419,9 @@
         token = "";
         closeModal();
         state.account = null;
+        forgetSignedInPages();
         void loadAccount();
-        renderIfOnLoans();
+        render();
         return;
       }
       if (reply.phase !== "ready") {
@@ -3413,29 +3453,14 @@
       }
     }
 
-    replaceNodes(
-      dialog,
-      h(
-        "div",
-        { class: "dialog-head" },
-        h("h2", { class: "dialog-title" }, "連接圖書館帳號"),
-        h(
-          "button",
-          { class: "dialog-close", type: "button", "aria-label": "取消登入", onclick: closeModal },
-          icon("x"),
-        ),
-      ),
-      body,
-    );
-    modalEl.hidden = false;
-    document.documentElement.classList.add("modal-open");
-    activeModal = modalEl;
-    onModalClose = () => {
-      closed = true;
-      clearTimeout(timer);
-      if (token) void postAccount("/login/stop", {}, token).catch(() => {});
-    };
-    dialog.focus({ preventScroll: true });
+    openDialog("連接圖書館帳號", body, {
+      closeLabel: "取消登入",
+      onClose: () => {
+        closed = true;
+        clearTimeout(timer);
+        if (token) void postAccount("/login/stop", {}, token).catch(() => {});
+      },
+    });
     void start();
   }
 
@@ -3455,7 +3480,10 @@
     );
   }
 
-  function accountRow({ ic, title, lines, end, item }) {
+  function accountRow({ ic, title, lines, end, item, action }) {
+    if (action) {
+      return h("div", { class: "account-row" }, accountRow({ ic, title, lines, end, item }), action);
+    }
     const content = [
       h("div", { class: "row-icon" }, icon(ic)),
       h(
@@ -3480,7 +3508,7 @@
     );
   }
 
-  function accountSection(title, items, error, emptyText, renderItem) {
+  function accountSection(title, items, error, emptyText, renderItem, action = null) {
     return h(
       "section",
       { class: "section" },
@@ -3488,6 +3516,7 @@
         "div",
         { class: "section-head" },
         h("h2", null, title, error ? null : h("span", { class: "count" }, `(${items.length})`)),
+        action,
       ),
       error
         ? h("div", { class: "notice danger" }, icon("alert"), h("span", null, error))
@@ -3527,7 +3556,13 @@
           ],
           end: dueChip(loan),
           item: loan,
+          action: loan.renewable
+            ? h("button", { class: "btn small", type: "button", onclick: () => confirmRenew(loan) }, "續借")
+            : null,
         }),
+        account.loans.filter((loan) => loan.renewable).length > 1
+          ? h("button", { class: "btn small", type: "button", onclick: () => confirmRenewAll(account.loans) }, "全部續借")
+          : null,
       ),
       accountSection("預約與申請", account.requests, errors.requests, "目前沒有預約或申請。", (request) =>
         accountRow({
@@ -3543,6 +3578,9 @@
           ],
           end: request.ready ? h("span", { class: "chip done" }, "可取書") : null,
           item: request,
+          action: request.cancellable
+            ? h("button", { class: "btn small", type: "button", onclick: () => confirmCancelRequest(request) }, "取消")
+            : null,
         }),
       ),
       accountSection("罰款", account.fines, errors.fines, "目前沒有罰款。", (fine) =>
@@ -3556,17 +3594,256 @@
     ];
   }
 
+  function refreshAccount() {
+    void loadAccount({ refresh: true });
+    renderIfOn("loans");
+  }
+
+  const RENEWAL_COPY = {
+    renewed: (entry) =>
+      `已續借${entry.dueDate ? `，新的到期日是 ${formatAccountDate(entry.dueDate)} ${entry.dueTime}`.trimEnd() : ""}`,
+    pending: () => "已送出，等待館員核准",
+    refused: (entry) => `沒有續借成功${entry.status ? `：${entry.status}` : ""}`,
+  };
+
+  function renewalOutcome({ results }) {
+    refreshAccount();
+    const refused = results.filter((entry) => entry.result === "refused").length;
+    const message = !refused
+      ? "學校已收到續借。"
+      : refused === results.length
+        ? "學校沒有接受續借。"
+        : `有 ${refused} 本沒有續借成功。`;
+    return outcome(
+      refused ? "danger" : "success",
+      message,
+      summaryList(results.map((entry) => [entry.title || "館藏", RENEWAL_COPY[entry.result](entry)])),
+    );
+  }
+
+  function confirmRenew(loan) {
+    openActionDialog({
+      title: "續借",
+      content: [
+        h("p", null, "確定要續借這本書嗎？新的到期日由學校決定。"),
+        summaryList([
+          ["書名", loan.title],
+          ["目前到期日", `${formatAccountDate(loan.dueDate)} ${loan.dueTime}`.trim()],
+          ["最晚可續借至", formatAccountDate(loan.renewUntil)],
+        ]),
+      ],
+      confirmLabel: "續借",
+      run: async () => renewalOutcome(await postAccount("/renew", { id: loan.id })),
+      onError: refreshAccount,
+    });
+  }
+
+  function confirmRenewAll(loans) {
+    openActionDialog({
+      title: "全部續借",
+      content: [
+        h("p", null, "學校會續借所有符合條件的館藏，下面是目前可以續借的書。"),
+        summaryList(
+          loans.filter((loan) => loan.renewable).map((loan) => [`到期 ${formatAccountDate(loan.dueDate)}`, loan.title]),
+        ),
+      ],
+      confirmLabel: "全部續借",
+      run: async () => renewalOutcome(await postAccount("/renew", { all: true })),
+      onError: refreshAccount,
+    });
+  }
+
+  function confirmCancelRequest(request) {
+    openActionDialog({
+      title: `取消${request.type}`,
+      content: [
+        h("p", null, "確定要取消嗎？取消後要重新申請，並重新排隊。"),
+        summaryList([["書名", request.title], ["狀態", request.status]]),
+      ],
+      confirmLabel: `取消這筆${request.type}`,
+      run: async () => {
+        await postAccount("/requests/cancel", { id: request.id });
+        refreshAccount();
+        return "學校已取消這筆申請。";
+      },
+      onError: refreshAccount,
+    });
+  }
+
+  /** Whether a hold is possible depends on the account and the copy, so ask the school first. */
+  function openHoldDialog(book) {
+    const body = h("div", { class: "dialog-body", "aria-live": "polite" });
+    openDialog("預約館藏", body);
+
+    async function start() {
+      replaceNodes(
+        body,
+        h("div", { class: "loading account-login-bar" }),
+        h("p", { class: "meta" }, "正在向學校確認能不能預約…"),
+      );
+      let options;
+      try {
+        options = await apiJson(`${ACCOUNT_API}/holds/options?id=${encodeURIComponent(book.id)}`);
+      } catch (error) {
+        replaceNodes(body, ...failure(error, start));
+        return;
+      }
+      if (!options.offered) {
+        replaceNodes(
+          body,
+          h(
+            "div",
+            { class: "notice" },
+            icon("alert"),
+            h(
+              "span",
+              null,
+              options.elsewhere
+                ? "這本書的預約需要填寫其他資料，請到學校的館藏系統辦理。"
+                : "學校目前沒有開放你的帳號預約這本書。",
+            ),
+          ),
+          options.elsewhere
+            ? null
+            : h(
+                "p",
+                { class: "meta" },
+                "書在架上時可能要直接到館借閱。如果每本書都不能預約，請先完成讀者權益聲明，或詢問圖書館櫃台。",
+              ),
+          h(
+            "div",
+            { class: "actions" },
+            options.elsewhere
+              ? null
+              : h(
+                  "a",
+                  { class: "btn", href: `${BASE}/open/patron-rights`, target: "_blank", rel: "noopener" },
+                  icon("external"),
+                  "讀者權益聲明",
+                ),
+            h(
+              "a",
+              { class: "btn", href: book.officialUrl, target: "_blank", rel: "noopener" },
+              icon("external"),
+              "在館藏系統開啟",
+            ),
+            h("button", { class: "btn primary", type: "button", onclick: closeModal }, "關閉"),
+          ),
+        );
+        return;
+      }
+
+      const pickups = options.pickups.map(({ key, label }) => ({ value: key, label }));
+      const pickup = selectField("取書地點", "holdPickup", pickups, pickups[0].value);
+      const comment = h("input", { id: "holdComment", class: "input", maxlength: 500, autocomplete: "off" });
+      replaceNodes(
+        body,
+        h("p", { class: "row-title" }, book.title),
+        h(
+          "div",
+          { class: "form-grid" },
+          pickup.field,
+          h("div", { class: "field" }, h("label", { for: "holdComment" }, "備註（可不填）"), comment),
+        ),
+        actionRow({
+          confirmLabel: "下一步",
+          cancelLabel: "取消",
+          onConfirm: () =>
+            openActionDialog({
+              title: "確認預約",
+              content: [
+                h("p", null, "確定要預約這本書嗎？到館後學校會通知你取書。"),
+                summaryList([
+                  ["書名", book.title],
+                  ["取書地點", pickup.read()?.label],
+                  ["備註", comment.value.trim()],
+                ]),
+              ],
+              confirmLabel: "確認預約",
+              run: async () => {
+                await postAccount("/holds", {
+                  id: book.id,
+                  pickup: pickup.read()?.value,
+                  comment: comment.value,
+                });
+                refreshAccount();
+                return "學校已收到預約，可以在「借閱」頁查看狀態。";
+              },
+              onError: refreshAccount,
+            }),
+        }),
+      );
+    }
+    void start();
+  }
+
+  /** Copy books saved on the school's catalog into this site's own list. */
+  function openFavoritesImport() {
+    const body = h("div", { class: "dialog-body", "aria-live": "polite" });
+    openDialog("匯入館藏系統的清單", body);
+
+    async function start() {
+      replaceNodes(
+        body,
+        h("div", { class: "loading account-login-bar" }),
+        h("p", { class: "meta" }, "正在讀取你在學校館藏系統儲存的書…"),
+      );
+      let saved;
+      try {
+        saved = await apiJson("/api/library/favorites/school");
+      } catch (error) {
+        replaceNodes(body, ...failure(error, start));
+        return;
+      }
+      const fresh = saved.items.filter((item) => !state.favoriteIds.has(String(item.id)));
+      const skipped = saved.skipped ? `另有 ${saved.skipped} 筆不是本校館藏，無法匯入。` : "";
+      if (!fresh.length) {
+        const message = saved.items.length
+          ? "館藏系統裡的書都已經在清單中了。"
+          : "你在學校館藏系統還沒有儲存任何書。";
+        replaceNodes(body, ...outcome("", `${message}${skipped}`));
+        return;
+      }
+      openActionDialog({
+        title: "匯入館藏系統的清單",
+        content: [
+          h("p", null, `找到 ${fresh.length} 本還沒加入的書。${skipped}學校那邊的清單不會變動。`),
+          h("ul", { class: "book-modal-notes" }, fresh.map((item) => h("li", null, item.title))),
+        ],
+        confirmLabel: `匯入 ${fresh.length} 本`,
+        run: async () => {
+          let added = 0;
+          try {
+            for (const item of fresh) {
+              const reply = await postJson("/api/library/favorites", buildFavoritePayload(item));
+              syncFavoritesState(reply.items);
+              added += 1;
+            }
+          } catch (error) {
+            throw new Error(`已匯入 ${added} 本，其餘沒有完成：${error?.message || "請稍後再試。"}`);
+          } finally {
+            state.favoritesLoaded = true;
+            scheduleLibrarySnapshotSave();
+            renderIfOn("favorites");
+          }
+          return `已匯入 ${added} 本。`;
+        },
+      });
+    }
+    void start();
+  }
+
   function renderAccountIntro({ expired }) {
     return h(
       "section",
       { class: "panel account-intro" },
-      h("h2", null, expired ? "登入已過期" : "在這裡看借閱紀錄"),
+      h("h2", null, expired ? "登入已過期" : "連接圖書館帳號"),
       h(
         "p",
         { class: "meta" },
         expired
-          ? "Microsoft 365 要求重新登入，重新連接後就能繼續查看借閱、預約與罰款。"
-          : "連接後可直接在本站查看借閱、到期日、預約與罰款。續借與預約仍在學校的館藏系統辦理。",
+          ? "Microsoft 365 要求重新登入，重新連接後就能繼續使用。"
+          : "連接後可以直接在本站查看借閱與罰款、續借、預約館藏和空間，以及下載 EndNote。",
       ),
       h(
         "p",
@@ -3684,7 +3961,7 @@
         { class: "section" },
         h("div", { class: "section-head" }, h("h2", null, "在學校系統辦理")),
         renderServiceGrid([
-          ["account", "續借與預約", "Microsoft 365 登入", "book"],
+          ["account", "館藏系統帳號", "歷史紀錄與個人設定", "book"],
           ["patron-rights", "讀者權益聲明", "首次使用前確認", "check"],
         ]),
       ),
@@ -3699,15 +3976,629 @@
     );
   }
 
-  function renderRoomsView() {
-    return renderMovedServiceView({
-      title: "空間預約",
-      message: "研究小間、討論室與放映室的預約、查詢與取消，請到學校的新空間預約系統辦理。",
-      services: [
-        ["rooms", "空間預約系統", "Microsoft 365 登入", "door"],
-        ["room-rules", "空間使用規則", "圖書館公告", "file"],
+  // ---------------------------------------------------------------------------
+  // View: rooms (/library/rooms)
+
+  const ROOM_KINDS = [
+    ["carrel", "研究小間"],
+    ["discussion", "10 樓團體討論室"],
+    ["screening", "團體放映室"],
+  ];
+  const SCREENING_ROOMS = [
+    ["1", "大團體放映室"],
+    ["2", "小團體放映室 A"],
+    ["3", "小團體放映室 C"],
+  ];
+  const CARREL_ROOMS = ["1", "2", "3", "4", "5", "6", "7"];
+  const CARREL_SLOTS = ["9-13", "13-17", "17-21"];
+  const ROOM_NOTES = {
+    carrel: "學生一次預約一個時段，以 1 到 3 號為主；4 到 7 號保留給教師與研究生，當天有空才開放學生使用。",
+    discussion: "6 到 20 人使用，可預約 7 天內的時段，一次最多 4 小時。",
+    screening: "預約前要先在學校系統同意使用規定，並由教師在場、到櫃台借片，所以請到學校系統預約。",
+  };
+  const MAX_MONTHS_AHEAD = 3;
+
+  function taipeiToday() {
+    return new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+  }
+
+  function shiftMonth(month, by) {
+    const at = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + by, 1));
+    return at.toISOString().slice(0, 7);
+  }
+
+  function renderIfOn(name) {
+    if (matchRoute(new URL(location.href))?.name === name) render();
+  }
+
+  let calendarSeq = 0;
+  async function loadCalendar({ refresh = false } = {}) {
+    const { rooms } = state;
+    const seq = ++calendarSeq;
+    rooms.loading = true;
+    rooms.error = null;
+    const params = new URLSearchParams({ kind: rooms.kind, month: rooms.month });
+    if (rooms.kind === "screening") params.set("room", rooms.screen);
+    if (refresh) params.set("refresh", "1");
+    try {
+      const calendar = await apiJson(`/api/library/rooms/calendar?${params}`);
+      if (seq === calendarSeq) rooms.calendar = calendar;
+    } catch (error) {
+      if (seq !== calendarSeq) return;
+      rooms.calendar = null;
+      rooms.error = error;
+    } finally {
+      if (seq === calendarSeq) {
+        rooms.loading = false;
+        rooms.loaded = true;
+        renderIfOn("rooms");
+      }
+    }
+  }
+
+  async function loadCarrelBookings() {
+    const { rooms } = state;
+    if (rooms.bookingsLoading) return;
+    rooms.bookingsLoading = true;
+    rooms.bookingsError = null;
+    try {
+      rooms.bookings = (await apiJson("/api/library/rooms/bookings")).bookings;
+    } catch (error) {
+      rooms.bookings = null;
+      rooms.bookingsError = error;
+    } finally {
+      rooms.bookingsLoading = false;
+      rooms.bookingsLoaded = true;
+      renderIfOn("rooms");
+    }
+  }
+
+  function showCalendar(changes) {
+    Object.assign(state.rooms, changes, { calendar: null, day: "" });
+    void loadCalendar();
+    render();
+  }
+
+  function reloadRooms(bookings) {
+    if (Array.isArray(bookings)) Object.assign(state.rooms, { bookings, bookingsError: null });
+    else void loadCarrelBookings();
+    void loadCalendar({ refresh: true });
+    renderIfOn("rooms");
+  }
+
+  /** What one carrel looks like in one slot: "free", "pending" or "approved". */
+  function carrelState(day, room, slot) {
+    const states = day.bookings
+      .filter((entry) => entry.room === room)
+      .filter((entry) => [slot, "整天", "時段不明"].includes(entry.time.replace(/時$/, "")))
+      .map((entry) => entry.state);
+    return states.includes("approved") ? "approved" : states[0] || "free";
+  }
+
+  function renderDayCell(day, today) {
+    const { rooms } = state;
+    const past = day.date < today;
+    let summary = "";
+    if (day.closed) summary = "未開放";
+    else if (!past && rooms.kind === "carrel") {
+      const free = CARREL_ROOMS.reduce(
+        (sum, room) => sum + CARREL_SLOTS.filter((slot) => carrelState(day, room, slot) === "free").length,
+        0,
+      );
+      summary = free ? `空 ${free}` : "已滿";
+    } else if (!past && day.bookings.length) summary = `${day.bookings.length} 筆`;
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "room-day",
+        disabled: past,
+        "aria-pressed": String(rooms.day === day.date),
+        "aria-label": `${Number(day.date.slice(5, 7))} 月 ${Number(day.date.slice(8))} 日 ${summary}`.trim(),
+        onclick: () => {
+          rooms.day = day.date;
+          render();
+        },
+      },
+      h("span", { class: "num" }, String(Number(day.date.slice(8)))),
+      summary ? h("span", { class: "room-day-note" }, summary) : null,
+    );
+  }
+
+  const BOOKING_STATES = { pending: ["soon", "審核中"], approved: ["urgent", "已預約"] };
+
+  function renderDayDetail(day) {
+    const { rooms } = state;
+    const title = h("h3", null, formatAccountDate(day.date));
+    if (day.closed) return h("div", { class: "room-detail" }, title, h("p", { class: "meta" }, "學校標示這天暫不開放。"));
+    if (rooms.kind === "carrel") {
+      return h(
+        "div",
+        { class: "room-detail" },
+        title,
+        h(
+          "div",
+          { class: "room-slots" },
+          CARREL_ROOMS.map((room) => [
+            h("span", { class: "room-name" }, `10F-${room}`),
+            CARREL_SLOTS.map((slot) => {
+              const status = carrelState(day, room, slot);
+              if (status !== "free") {
+                const [tone, label] = BOOKING_STATES[status];
+                return h("span", { class: `room-slot chip ${tone}` }, `${slot} ${label}`);
+              }
+              return h(
+                "button",
+                {
+                  class: "room-slot btn small",
+                  type: "button",
+                  "aria-label": `預約 10F-${room} ${slot} 時`,
+                  onclick: () => openCarrelBooking({ date: day.date, room, slot }),
+                },
+                `${slot} 預約`,
+              );
+            }),
+          ]),
+        ),
+      );
+    }
+    return h(
+      "div",
+      { class: "room-detail" },
+      title,
+      day.bookings.length
+        ? h(
+            "div",
+            { class: "chips" },
+            day.bookings.map((entry) => {
+              const [tone, label] = BOOKING_STATES[entry.state];
+              return h("span", { class: `chip ${tone}` }, `${entry.time} ${label}`);
+            }),
+          )
+        : h("p", { class: "meta" }, "這天還沒有人預約。"),
+      rooms.kind === "discussion"
+        ? h(
+            "div",
+            { class: "actions" },
+            h(
+              "button",
+              { class: "btn primary", type: "button", onclick: () => openDiscussionBooking(day.date) },
+              "預約這一天",
+            ),
+          )
+        : null,
+    );
+  }
+
+  function renderRoomCalendar() {
+    const { rooms } = state;
+    const thisMonth = taipeiToday().slice(0, 7);
+    const { calendar } = rooms;
+    const first = new Date(`${rooms.month}-01T00:00:00Z`).getUTCDay();
+    const selected = calendar?.days.find((day) => day.date === rooms.day);
+    const step = (by, label, name) =>
+      h(
+        "button",
+        {
+          class: "btn small",
+          type: "button",
+          "aria-label": label,
+          disabled:
+            rooms.loading ||
+            (by < 0 ? rooms.month <= thisMonth : rooms.month >= shiftMonth(thisMonth, MAX_MONTHS_AHEAD)),
+          onclick: () => showCalendar({ month: shiftMonth(rooms.month, by) }),
+        },
+        icon(name),
+      );
+    return h(
+      "section",
+      { class: "panel room-panel" },
+      h(
+        "div",
+        { class: "panel-head" },
+        step(-1, "上個月", "left"),
+        h("h2", { class: "num" }, `${rooms.month.slice(0, 4)} 年 ${Number(rooms.month.slice(5))} 月`),
+        step(1, "下個月", "right"),
+      ),
+      rooms.kind === "screening"
+        ? h(
+            "div",
+            { class: "chips room-screens" },
+            SCREENING_ROOMS.map(([key, label]) =>
+              h(
+                "button",
+                {
+                  class: "chip-btn",
+                  type: "button",
+                  "aria-pressed": String(rooms.screen === key),
+                  onclick: () => showCalendar({ screen: key }),
+                },
+                label,
+              ),
+            ),
+          )
+        : null,
+      rooms.error
+        ? h(
+            "div",
+            { class: "notice danger account-error" },
+            icon("alert"),
+            h("span", null, rooms.error.message || "無法載入預約月曆。"),
+            h(
+              "button",
+              {
+                class: "btn small",
+                type: "button",
+                onclick: () => {
+                  void loadCalendar({ refresh: true });
+                  render();
+                },
+              },
+              "重試",
+            ),
+          )
+        : h(
+            "div",
+            { class: "room-grid" },
+            ["日", "一", "二", "三", "四", "五", "六"].map((name) => h("span", { class: "room-weekday" }, name)),
+            Array.from({ length: first }, () => h("span")),
+            calendar ? calendar.days.map((day) => renderDayCell(day, taipeiToday())) : null,
+          ),
+      !calendar && rooms.loading ? h("p", { class: "meta" }, "正在向學校取得預約狀況，第一次約需十秒…") : null,
+      calendar && !selected ? h("p", { class: "meta" }, "選一天查看時段。月曆只顯示時段是否有人預約。") : null,
+      selected ? renderDayDetail(selected) : null,
+      h("p", { class: "meta room-note" }, ROOM_NOTES[rooms.kind]),
+    );
+  }
+
+  function renderCarrelBookings() {
+    const { rooms } = state;
+    return h(
+      "section",
+      { class: "section" },
+      h("div", { class: "section-head" }, h("h2", null, "我的研究小間預約")),
+      rooms.bookingsError
+        ? h(
+            "div",
+            { class: "notice danger account-error" },
+            icon("alert"),
+            h("span", null, rooms.bookingsError.message || "無法載入預約紀錄。"),
+            h("button", { class: "btn small", type: "button", onclick: () => void loadCarrelBookings() }, "重試"),
+          )
+        : rooms.bookings?.length
+          ? h(
+              "div",
+              { class: "list" },
+              rooms.bookings.map((booking) =>
+                accountRow({
+                  ic: "door",
+                  title: booking.details.slice(0, 2).map((cell) => cell.value).join(" · "),
+                  lines: [booking.details.slice(2).map((cell) => `${cell.label} ${cell.value}`).join(" · ")],
+                  action: booking.id
+                    ? h(
+                        "button",
+                        { class: "btn small", type: "button", onclick: () => confirmCancelCarrel(booking) },
+                        "取消預約",
+                      )
+                    : null,
+                }),
+              ),
+            )
+          : h("div", { class: "list empty" }, rooms.bookings ? "沒有找到研究小間預約。如果剛預約過，請到學校的空間預約系統確認。" : "載入中…"),
+      h("p", { class: "meta" }, "學校只開放取消明天以後的研究小間預約；討論室與放映室要取消時，請聯絡圖書館。"),
+    );
+  }
+
+  function confirmCancelCarrel(booking) {
+    openActionDialog({
+      title: "取消研究小間預約",
+      content: [
+        h("p", null, "確定要取消這筆預約嗎？取消後要重新預約才能使用。"),
+        summaryList(booking.details.map((cell) => [cell.label, cell.value])),
       ],
+      confirmLabel: "取消這筆預約",
+      run: async () => {
+        const reply = await postJson("/api/library/rooms/cancel", { id: booking.id });
+        reloadRooms(reply.bookings);
+        return reply.message || "已取消預約。";
+      },
+      onError: () => reloadRooms(),
     });
+  }
+
+  // Kept while the page is open so a second booking does not start from scratch.
+  const bookingDraft = {};
+
+  function formField(label, attrs, { wide = false } = {}) {
+    const input = h(attrs.rows ? "textarea" : "input", { class: "input", autocomplete: "off", ...attrs });
+    if (bookingDraft[attrs.id] && !attrs.value) input.value = bookingDraft[attrs.id];
+    input.addEventListener("input", () => {
+      bookingDraft[attrs.id] = input.value;
+    });
+    return h("div", { class: `field${wide ? " wide" : ""}` }, h("label", { for: attrs.id }, label), input);
+  }
+
+  function selectField(label, id, options, value) {
+    const select = createSelect({ id, options, value, ariaLabel: label });
+    const field = h("div", { class: "field" }, h("label", { for: id }, label), select);
+    return { field, read: () => options.find((option) => option.value === select.value) };
+  }
+
+  /** Load the school's form, let the owner fill it in, then show a summary to confirm. */
+  function openBookingDialog({ title, kind, build }) {
+    const body = h("div", { class: "dialog-body", "aria-live": "polite" });
+    let closed = false;
+    openDialog(title, body, { onClose: () => (closed = true) });
+
+    async function start() {
+      replaceNodes(body, h("div", { class: "loading account-login-bar" }), h("p", { class: "meta" }, "正在開啟學校的預約表單…"));
+      let form;
+      try {
+        form = await apiJson(`/api/library/rooms/form?kind=${kind}`);
+      } catch (error) {
+        if (!closed) replaceNodes(body, ...failure(error, start));
+        return;
+      }
+      if (closed) return;
+      const { fields, read } = build(form);
+      const formEl = h(
+        "form",
+        {
+          onsubmit: (event) => {
+            event.preventDefault();
+            const { payload, summary, note } = read();
+            const review = h(
+              "div",
+              null,
+              h("p", null, "請確認內容，送出後會直接向學校預約。"),
+              note ? h("div", { class: "notice" }, icon("alert"), h("span", null, note)) : null,
+              summaryList(summary),
+            );
+            formEl.hidden = true;
+            body.append(review);
+            review.append(
+              actionRow({
+                confirmLabel: "確認預約",
+                cancelLabel: "返回修改",
+                onCancel: () => {
+                  review.remove();
+                  formEl.hidden = false;
+                },
+                onConfirm: async () => {
+                  replaceNodes(body, h("div", { class: "loading account-login-bar" }), h("p", { class: "meta" }, "正在送出，請不要關閉頁面…"));
+                  try {
+                    const reply = await postJson("/api/library/rooms/book", { kind, ...payload });
+                    reloadRooms(reply.bookings);
+                    replaceNodes(body, ...outcome("success", reply.message || "預約已送出。"));
+                  } catch (error) {
+                    // An unclear answer may still have booked the room.
+                    reloadRooms();
+                    const unclear = error?.code !== "LIBRARY_BOOKING_INVALID" && error?.code !== "LIBRARY_BOOKING_REFUSED";
+                    replaceNodes(body, ...outcome("danger", error?.message || "無法確認預約結果。"));
+                    if (!unclear) {
+                      body.querySelector(".actions").prepend(
+                        h(
+                          "button",
+                          {
+                            class: "btn",
+                            type: "button",
+                            onclick: () => {
+                              review.remove();
+                              formEl.hidden = false;
+                              replaceNodes(body, formEl);
+                            },
+                          },
+                          "返回修改",
+                        ),
+                      );
+                    }
+                  }
+                },
+              }),
+            );
+          },
+        },
+        h("div", { class: "form-grid" }, fields),
+        h("div", { class: "actions" }, h("button", { class: "btn primary", type: "submit" }, "下一步")),
+      );
+      replaceNodes(body, formEl);
+      formEl.querySelector("input:not([type=date])")?.focus({ preventScroll: true });
+    }
+    void start();
+  }
+
+  function openCarrelBooking({ date, room, slot }) {
+    openBookingDialog({
+      title: "預約研究小間",
+      kind: "carrel",
+      build(form) {
+        const student = form.role === "學生";
+        const slots = student ? form.slots.slice(1) : form.slots;
+        const wanted = slots.find((option) => option.label.replace(/時/g, "") === slot);
+        const roomField = selectField("研究小間", "bookRoom", form.rooms, room);
+        const slotField = selectField("使用時段", "bookSlot", slots, wanted?.value);
+        const fields = [
+          h("p", { class: "meta wide" }, `以${form.role}身分預約，申請人為${form.name || "你的帳號"}，通知寄到 ${form.email || "學校信箱"}。`),
+          formField("使用日期", { id: "bookDate", type: "date", required: true, value: date, min: taipeiToday() }),
+          form.maxDays > 1
+            ? formField("結束日期（多天時選整天）", { id: "bookEnd", type: "date", value: date, min: taipeiToday() })
+            : null,
+          roomField.field,
+          slotField.field,
+          formField("系所與班級", { id: "bookDepartment", required: true, maxlength: 100, placeholder: "例如：資工系 四年 A 班" }),
+          formField("聯絡電話", { id: "bookPhone", type: "tel", required: true, maxlength: 30 }),
+          formField("備用電子郵件", { id: "bookAltEmail", type: "email", required: true, maxlength: 100 }),
+        ];
+        const value = (id) => document.getElementById(id)?.value.trim() || "";
+        return {
+          fields,
+          read() {
+            const chosenRoom = roomField.read();
+            const chosenSlot = slotField.read();
+            const endDate = value("bookEnd");
+            return {
+              payload: {
+                date: value("bookDate"),
+                ...(endDate ? { endDate } : {}),
+                room: chosenRoom?.value,
+                slot: chosenSlot?.value,
+                department: value("bookDepartment"),
+                phone: value("bookPhone"),
+                altEmail: value("bookAltEmail"),
+              },
+              summary: [
+                ["研究小間", chosenRoom?.label],
+                ["日期", endDate && endDate !== value("bookDate")
+                  ? `${formatAccountDate(value("bookDate"))} 到 ${formatAccountDate(endDate)}`
+                  : formatAccountDate(value("bookDate"))],
+                ["時段", chosenSlot?.label],
+                ["系所與班級", value("bookDepartment")],
+                ["聯絡電話", value("bookPhone")],
+                ["備用電子郵件", value("bookAltEmail")],
+              ],
+            };
+          },
+        };
+      },
+    });
+  }
+
+  function openDiscussionBooking(date) {
+    openBookingDialog({
+      title: "預約 10 樓團體討論室",
+      kind: "discussion",
+      build(form) {
+        const { min, max } = form.people;
+        const people = h("div", { class: "room-people wide" });
+        const addPerson = () => {
+          const index = people.children.length + 1;
+          people.append(
+            h(
+              "div",
+              { class: "room-person" },
+              h("span", { class: "meta num" }, String(index)),
+              h("input", { class: "input", required: index <= min, maxlength: 20, placeholder: "學號", "aria-label": `第 ${index} 位的學號` }),
+              h("input", { class: "input", required: index <= min, maxlength: 50, placeholder: "姓名", "aria-label": `第 ${index} 位的姓名` }),
+            ),
+          );
+          addButton.disabled = index >= max;
+        };
+        const addButton = h("button", { class: "btn small", type: "button", onclick: addPerson }, "增加一位");
+        for (let i = 0; i < min; i += 1) addPerson();
+        const hour = (n) => `${String(n).padStart(2, "0")}:00`;
+        const time = {
+          type: "time",
+          required: true,
+          step: 600,
+          min: hour(form.hours[0]),
+          max: `${String(form.hours.at(-1)).padStart(2, "0")}:${form.minutes.at(-1)}`,
+        };
+        const heading = (text) => h("h3", { class: "wide" }, text);
+        const value = (id) => document.getElementById(id)?.value.trim() || "";
+        return {
+          fields: [
+            h("p", { class: "meta wide" }, `申請人為${form.name || "你的帳號"}，通知寄到 ${form.email || "學校信箱"}。`),
+            formField("使用日期", { id: "bookDate", type: "date", required: true, value: date, min: taipeiToday() }),
+            formField("系所或單位", { id: "bookDepartment", required: true, maxlength: 100 }),
+            formField("開始時間", { id: "bookStart", ...time }),
+            formField("結束時間", { id: "bookFinish", ...time }),
+            formField("聯絡電話", { id: "bookPhone", type: "tel", required: true, maxlength: 30 }),
+            formField("事由", { id: "bookPurpose", required: true, maxlength: 300 }),
+            heading("聯絡人（不能是申請人自己）"),
+            formField("姓名", { id: "contactName", required: true, maxlength: 50 }),
+            formField("學號", { id: "contactId", required: true, maxlength: 20 }),
+            formField("電話", { id: "contactPhone", type: "tel", required: true, maxlength: 30 }),
+            formField("電子郵件", { id: "contactEmail", type: "email", required: true, maxlength: 100 }),
+            heading(`使用人（${min} 到 ${max} 人）`),
+            people,
+            h("div", { class: "wide" }, addButton),
+          ],
+          read() {
+            const list = [...people.children]
+              .map((row) => [...row.querySelectorAll("input")].map((input) => input.value.trim()))
+              .filter(([id, name]) => id || name)
+              .map(([id, name]) => ({ id, name }));
+            return {
+              payload: {
+                date: value("bookDate"),
+                start: value("bookStart"),
+                end: value("bookFinish"),
+                department: value("bookDepartment"),
+                phone: value("bookPhone"),
+                purpose: value("bookPurpose"),
+                contact: {
+                  name: value("contactName"),
+                  id: value("contactId"),
+                  phone: value("contactPhone"),
+                  email: value("contactEmail"),
+                },
+                people: list,
+              },
+              note: "討論室沒有線上取消功能，送出後要取消請聯絡圖書館。",
+              summary: [
+                ["日期", formatAccountDate(value("bookDate"))],
+                ["時間", `${value("bookStart")} 到 ${value("bookFinish")}`],
+                ["系所或單位", value("bookDepartment")],
+                ["事由", value("bookPurpose")],
+                ["聯絡人", value("contactName")],
+                ["使用人", `${list.length} 人：${list.map((person) => person.name).join("、")}`],
+              ],
+            };
+          },
+        };
+      },
+    });
+  }
+
+  function renderRoomsView() {
+    const { rooms } = state;
+    const gate = renderAccountGate(rooms.error);
+    return h(
+      "div",
+      null,
+      rooms.loading ? h("div", { class: "loading" }) : null,
+      h(
+        "div",
+        { class: "hero" },
+        h("h1", null, "空間預約"),
+        gate
+          ? null
+          : h(
+              "button",
+              { class: "btn small", type: "button", disabled: rooms.loading, onclick: () => reloadRooms() },
+              "重新整理",
+            ),
+      ),
+      gate || [
+        h(
+          "div",
+          { class: "chips room-kinds" },
+          ROOM_KINDS.map(([key, label]) =>
+            h(
+              "button",
+              {
+                class: "chip-btn",
+                type: "button",
+                "aria-pressed": String(rooms.kind === key),
+                onclick: () => showCalendar({ kind: key }),
+              },
+              label,
+            ),
+          ),
+        ),
+        renderRoomCalendar(),
+        renderCarrelBookings(),
+      ],
+      h(
+        "section",
+        { class: "section" },
+        h("div", { class: "section-head" }, h("h2", null, "在學校系統辦理")),
+        renderServiceGrid([
+          ["room-site", "空間預約系統", "放映室預約", "door"],
+          ["room-rules", "空間使用規則", "圖書館公告", "file"],
+        ]),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -3744,7 +4635,7 @@
       h(
         "div",
         { class: "chips" },
-        DB_FILTERS.map((f, idx) =>
+        DB_FILTERS.map(([label], idx) =>
           h(
             "button",
             {
@@ -3757,7 +4648,7 @@
                 void runDatabasesLoad({ q: "", filterIdx: idx });
               },
             },
-            f.label,
+            label,
           ),
         ),
       ),
@@ -3784,55 +4675,31 @@
                     h(
                       "div",
                       { class: "db-head" },
-                      db.url
-                        ? h(
-                            "a",
-                            {
-                              class: "db-title",
-                              href: db.url,
-                              target: "_blank",
-                              rel: "noopener",
-                            },
-                            db.name,
-                          )
-                        : h("span", { class: "db-title" }, db.name),
                       h(
-                        "div",
-                        { class: "db-actions" },
-                        db.accessType ? h("span", { class: "chip accent" }, db.accessType) : null,
-                        db.expiry ? h("span", { class: "meta num" }, `至 ${db.expiry}`) : null,
+                        "a",
+                        { class: "db-title", href: db.openPath, target: "_blank", rel: "noopener" },
+                        db.name,
                       ),
+                      db.publisher ? h("span", { class: "meta" }, db.publisher) : null,
                     ),
                     db.description ? h("div", { class: "db-desc" }, db.description) : null,
                     h(
                       "div",
                       { class: "db-actions" },
-                      db.url
-                        ? h(
-                            "a",
-                            {
-                              class: "btn small",
-                              href: db.url,
-                              target: "_blank",
-                              rel: "noopener",
-                            },
-                            icon("external"),
-                            "開啟資料庫",
-                          )
-                        : null,
-                      db.guideUrl
-                        ? h(
-                            "a",
-                            {
-                              class: "btn small ghost",
-                              href: db.guideUrl,
-                              target: "_blank",
-                              rel: "noopener",
-                            },
-                            icon("file"),
-                            "使用說明",
-                          )
-                        : null,
+                      h(
+                        "a",
+                        { class: "btn small", href: db.openPath, target: "_blank", rel: "noopener" },
+                        icon("external"),
+                        "開啟資料庫",
+                      ),
+                      db.guides.map((guide) =>
+                        h(
+                          "a",
+                          { class: "btn small ghost", href: guide.url, target: "_blank", rel: "noopener" },
+                          icon("file"),
+                          guide.label,
+                        ),
+                      ),
                     ),
                   ),
                 )
@@ -3840,43 +4707,50 @@
           ),
         );
 
-    const downloads = state.overview?.downloads || [];
+    const { downloads, downloadsError, downloadsLoading } = state;
     const endnoteSection = h(
       "section",
       { class: "section" },
       h("div", { class: "section-head" }, h("h2", null, "EndNote 書目管理軟體")),
-      state.overviewError || state.overview?.sectionErrors?.downloads
-        ? renderDownloadsError(
-            state.overviewError || new Error(state.overview.sectionErrors.downloads),
-          )
-        : h(
-            "div",
-            { class: "list" },
-            downloads.length
-              ? downloads.map((dl) =>
+      renderAccountGate(downloadsError) ||
+        (downloadsError
+          ? h(
+              "div",
+              { class: "notice danger account-error" },
+              icon("alert"),
+              h("span", null, downloadsError.message || "無法載入軟體下載清單。"),
+              h(
+                "button",
+                {
+                  class: "btn small",
+                  type: "button",
+                  onclick: () => {
+                    void loadDownloads();
+                    render();
+                  },
+                },
+                "重試",
+              ),
+            )
+          : downloads?.length
+            ? h(
+                "div",
+                { class: "list" },
+                downloads.map((file) =>
                   h(
                     "a",
-                    {
-                      class: "row",
-                      href: dl.downloadPath,
-                      download: "",
-                    },
+                    { class: "row", href: `/api/library/downloads/${file.id}`, download: "" },
                     h("div", { class: "row-icon accent" }, icon("download")),
-                    h(
-                      "div",
-                      { style: "min-width:0" },
-                      h("div", { class: "row-title" }, dl.title),
-                    ),
-                    h(
-                      "div",
-                      { class: "row-end" },
-                      h("span", { class: "chip muted" }, dl.platform),
-                      icon("download"),
-                    ),
+                    h("div", { style: "min-width:0" }, h("div", { class: "row-title" }, file.title)),
+                    h("div", { class: "row-end" }, h("span", { class: "chip muted" }, file.platform)),
                   ),
-                )
-              : h("div", { class: "empty" }, icon("download"), h("strong", null, state.overview ? "目前沒有可下載的軟體" : "載入下載清單中…")),
-          ),
+                ),
+              )
+            : h(
+                "div",
+                { class: "list empty" },
+                downloadsLoading || !downloads ? "正在向學校取得下載清單…" : "目前沒有可下載的軟體。",
+              )),
     );
 
     const toolsSection = h(
@@ -3884,9 +4758,9 @@
       { class: "section" },
       h("div", { class: "section-head" }, h("h2", null, "其他圖書館資源")),
       renderServiceGrid([
-        ["ejournals", "電子期刊", "期刊文獻檢索", "database"],
+        ["ejournals", "電子期刊", "館藏系統期刊檢索", "database"],
         ["summon", "電子資源探索 (Summon)", "跨庫探索檢索", "compass"],
-        ["recommend", "書刊推薦", "線上推薦圖書採購", "book"],
+        ["recommend", "書刊推薦", "館藏系統採購推薦", "book"],
         ["patron-rights", "讀者權益聲明", "Microsoft 365 登入", "check"],
       ]),
     );
@@ -4186,13 +5060,12 @@
     ) {
       void loadAccount();
     }
-    if (
-      route.name === "resources" &&
-      !state.overview &&
-      !state.overviewLoading &&
-      !state.overviewError
-    ) {
-      void loadOverview().then(() => render());
+    if (route.name === "resources" && !state.downloads && !state.downloadsLoading && !state.downloadsError) {
+      void loadDownloads();
+    }
+    if (route.name === "rooms") {
+      if (!state.rooms.loaded && !state.rooms.loading) void loadCalendar();
+      if (!state.rooms.bookingsLoaded && !state.rooms.bookingsLoading) void loadCarrelBookings();
     }
     if (route.name === "resources" && !state.dbData && !state.dbLoading && !state.dbError) {
       void runDatabasesLoad();
@@ -4245,8 +5118,8 @@
         " · ",
         h(
           "a",
-          { href: "/go/library", target: "_blank", rel: "noopener" },
-          "在官方圖書館開啟",
+          { href: `${BASE}/open/home`, target: "_blank", rel: "noopener" },
+          "圖書館官方網站",
         ),
       ),
     );

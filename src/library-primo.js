@@ -150,6 +150,8 @@ export const PRIMO_ACCOUNT_URL = `${PRIMO_ORIGIN}/nde/login?${new URLSearchParam
   toParams: "{}",
 })}`;
 export const PRIMO_JOURNALS_URL = `${PRIMO_ORIGIN}/nde/jsearch?${new URLSearchParams({ vid: PRIMO_VIEW, lang: "zh-tw" })}`;
+export const PRIMO_DATABASES_URL = `${PRIMO_ORIGIN}/nde/dbsearch?${new URLSearchParams({ vid: PRIMO_VIEW, lang: "zh-tw" })}`;
+export const PRIMO_PURCHASE_URL = `${PRIMO_ORIGIN}/nde/purchaseRequest?${new URLSearchParams({ vid: PRIMO_VIEW, lang: "zh-tw" })}`;
 
 // ---------------------------------------------------------------------------
 // Guest token + requests
@@ -707,6 +709,111 @@ export async function fetchPrimoItem(id) {
 }
 
 /** Parse Primo's plain-text MARC (`245<TAB>10$aTitle $cAuthor`). */
+
+/** Short records for a list of ids, in the same order; ones the catalog cannot find are left out. */
+export async function fetchPrimoRecords(ids) {
+  const records = [];
+  for (let i = 0; i < ids.length; i += HOLDING_CONCURRENCY) {
+    const batch = await Promise.all(
+      ids.slice(i, i + HOLDING_CONCURRENCY).map(async (id) => {
+        const doc = await primoJson(`/pub/pnxs/L/alma${id}`, RECORD_CONTEXT).catch(() => null);
+        const record = doc && parsePrimoRecord(doc);
+        return record?.id === id ? record : null;
+      }),
+    );
+    records.push(...batch.filter(Boolean));
+  }
+  return records;
+}
+
+// ---------------------------------------------------------------------------
+// Electronic databases
+
+const DATABASE_PAGE_SIZE = 50;
+const MAX_DATABASES = 450;
+
+/** The school's own categories, as the catalog names them. */
+export const DATABASE_CATEGORIES = {
+  中文: "語文─中文",
+  英文: "語文─英文",
+  日文: "語文─日文",
+  論文比對: "資源類型─論文比對",
+  資訊與流通學院: "適用學院─資訊與流通學院",
+  商學院: "適用學院─商學院",
+  設計學院: "適用學院─設計學院",
+  語文學院: "適用學院─語文學院",
+  中護健康學院: "適用學院─中護健康學院",
+  智慧產業學院: "適用學院─智慧產業學院",
+};
+
+function webUrl(raw) {
+  try {
+    const url = new URL(String(raw || ""));
+    return ["https:", "http:"].includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+export function parsePrimoDatabase(doc) {
+  const display = doc?.pnx?.display || {};
+  const id = String(first(doc?.pnx?.control?.recordid) || "").replace(/^alma/, "");
+  const name = displayText(first(display.title));
+  if (!isPrimoRecordId(id) || !name) return null;
+  return {
+    id,
+    name,
+    publisher: displayText(first(display.publisher)),
+    description: cleanBookDescription(first(display.description)),
+    openPath: `/library/open/database-${id}`,
+    // Manuals and notices the library attached to the record.
+    guides: (Array.isArray(doc.delivery?.link) ? doc.delivery.link : [])
+      .map((link) => ({ label: displayText(link.displayLabel) || "使用說明", url: webUrl(link.linkURL) }))
+      .filter((link) => link.url)
+      .slice(0, 4),
+  };
+}
+
+/** Every database, or every one in a `DATABASE_CATEGORIES` entry, by title. */
+export async function fetchPrimoDatabases(category = "") {
+  const wanted = category ? `category,${DATABASE_CATEGORIES[category]}` : "?";
+  const page = (offset) =>
+    primoJson("/pub/pnxs", {
+      databases: wanted,
+      q: category ? "" : "any,contains,?",
+      qInclude: "",
+      qExclude: "",
+      inst: PRIMO_INSTITUTION,
+      lang: "zh-tw",
+      vid: PRIMO_VIEW,
+      tab: "jsearch_slot",
+      scope: "jsearch_slot",
+      sort: "title",
+      skipDelivery: "N",
+      pcAvailability: "true",
+      rtaLinks: "true",
+      limit: String(DATABASE_PAGE_SIZE),
+      offset: String(offset),
+    });
+  const firstPage = await page(0);
+  const total = Math.min(Number(firstPage.info?.total) || 0, MAX_DATABASES);
+  const offsets = [];
+  for (let offset = DATABASE_PAGE_SIZE; offset < total; offset += DATABASE_PAGE_SIZE) offsets.push(offset);
+  const pages = [firstPage, ...(await Promise.all(offsets.map(page)))];
+  const databases = pages.flatMap((entry) => entry.docs || []).map(parsePrimoDatabase).filter(Boolean);
+  return [...new Map(databases.map((entry) => [entry.id, entry])).values()];
+}
+
+/** Where a database opens right now. The catalog makes these links on request, so none is stored. */
+export async function fetchPrimoDatabaseUrl(id) {
+  const reply = await primoJson(`/pub/edelivery/alma${id}`, { vid: PRIMO_VIEW, lang: "zh-tw" });
+  for (const service of reply.electronicServices || []) {
+    const url = new URL(String(service?.serviceUrl || "/"), PRIMO_ORIGIN);
+    if (url.origin === PRIMO_ORIGIN && url.pathname === "/view/action/uresolver.do") return url.href;
+  }
+  return primoRecordUrl(id);
+}
+
 export function parsePrimoMarc(text = "") {
   const entries = [];
   for (const line of String(text || "").split(/\r?\n/)) {

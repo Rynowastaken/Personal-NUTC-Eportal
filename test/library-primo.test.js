@@ -25,19 +25,18 @@ const {
   searchPrimoCatalog,
 } = await import("../src/library-primo.js");
 const {
-  __setHandoffProviderForTests,
-  clearLibrarySession,
+  STATIC_OPEN_TARGETS,
+  __clearLibraryCachesForTests,
   getLibraryCatalogAvailability,
   getLibraryCatalogItem,
   getLibraryCatalogMarc,
-  getLibraryOverview,
-  keepLibrarySessionAlive,
+  getSchoolSavedBooks,
   resolveLibraryOpenTarget,
   searchLibraryCatalog,
+  searchLibraryDatabases,
 } = await import("../src/library-portal.js");
 
 test.after(() => {
-  __setHandoffProviderForTests(null);
   rmSync(TEST_LIBRARY_DATA_DIR, { recursive: true, force: true });
 });
 
@@ -85,7 +84,7 @@ async function withCatalog(routes, run) {
   const realFetch = globalThis.fetch;
   const calls = [];
   clearPrimoGuestToken();
-  await clearLibrarySession();
+  __clearLibraryCachesForTests();
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     if (url.hostname !== "nutc.primo.exlibrisgroup.com") return new Response("", { status: 404 });
@@ -101,7 +100,7 @@ async function withCatalog(routes, run) {
   } finally {
     globalThis.fetch = realFetch;
     clearPrimoGuestToken();
-    await clearLibrarySession();
+    __clearLibraryCachesForTests();
   }
 }
 
@@ -492,14 +491,14 @@ test("getLibraryCatalogItem and MARC reject bad ids and report missing records",
   );
 });
 
-test("moved services open the school's new pages without touching the ePortal session", async () => {
-  __setHandoffProviderForTests(async () => {
-    throw new Error("must not sign in");
-  });
+test("fixed links open the school's current pages", async () => {
   assert.equal(await resolveLibraryOpenTarget("account"), PRIMO_ACCOUNT_URL);
   assert.match(PRIMO_ACCOUNT_URL, /^https:\/\/nutc\.primo\.exlibrisgroup\.com\/nde\/login\?/);
-  assert.match(await resolveLibraryOpenTarget("rooms"), /^https:\/\/libap\.nutc\.edu\.tw\/OrderRoom2026\//);
-  for (const gone of ["opac", "carrel", "reset-pin", "constructor"]) {
+  assert.match(await resolveLibraryOpenTarget("room-site"), /^https:\/\/libap\.nutc\.edu\.tw\/OrderRoom2026\//);
+  for (const key of ["databases", "ejournals", "recommend"]) {
+    assert.match(await resolveLibraryOpenTarget(key), /^https:\/\/nutc\.primo\.exlibrisgroup\.com\/nde\//);
+  }
+  for (const gone of ["opac", "carrel", "endnote", "reset-pin", "constructor", "database-12"]) {
     await assert.rejects(
       () => resolveLibraryOpenTarget(gone),
       (err) => err?.code === "LIBRARY_INVALID_PARAM",
@@ -507,61 +506,108 @@ test("moved services open the school's new pages without touching the ePortal se
   }
 });
 
-test("overview reports a missing ePortal login, and keepalive stays quiet without a session", async () => {
-  await clearLibrarySession();
-  let handoffs = 0;
-  __setHandoffProviderForTests(async () => {
-    handoffs += 1;
-    throw Object.assign(new Error("登入已過期"), { code: "EPORTAL_LOGIN_REQUIRED", statusCode: 401 });
-  });
-  await assert.rejects(() => getLibraryOverview(), (err) => err?.code === "EPORTAL_LOGIN_REQUIRED");
-  assert.equal(handoffs, 1);
-  assert.deepEqual(await keepLibrarySessionAlive({ eportalValid: true }), {
-    refreshed: false,
-    libraryValid: false,
-  });
-  assert.equal(handoffs, 1);
+const databaseDoc = (id, name, extra = {}) => ({
+  pnx: { control: { recordid: [`alma${id}`] }, display: { title: [name], ...extra.display } },
+  delivery: { link: extra.links || [] },
 });
 
-test("overview and keepalive reuse the library's own session for EndNote downloads", async () => {
-  await clearLibrarySession();
-  const realFetch = globalThis.fetch;
-  const seen = [];
-  __setHandoffProviderForTests(async () => ({
-    type: "get",
-    url: "https://library.nutc.edu.tw/sso/default2.aspx?t=1",
-  }));
-  globalThis.fetch = async (input, init = {}) => {
-    const url = new URL(String(input));
-    seen.push([url.pathname, init.headers?.Cookie || ""]);
-    const html = url.pathname.endsWith("dslist.aspx")
-      ? '<a href="dlfile.aspx?fid=7&fk=SECRET">EndNote 21 WIN</a>'
-      : '<a href="https://brs.nutc.edu.tw/x">書刊推薦</a>';
-    return new Response(html, {
-      headers: { "content-type": "text/html", "set-cookie": "ASP.NET_SessionId=abc; path=/" },
-    });
-  };
-  try {
-    const overview = await getLibraryOverview();
-    assert.deepEqual(overview.downloads, [
-      { fid: "7", title: "EndNote 21 WIN", platform: "Windows", downloadPath: "/api/library/downloads/7" },
-    ]);
-    assert.doesNotMatch(JSON.stringify(overview), /SECRET/);
-    assert.deepEqual(await keepLibrarySessionAlive(), { refreshed: true, libraryValid: true });
-    assert.match(seen.at(-1)[1], /ASP\.NET_SessionId=abc/);
-  } finally {
-    globalThis.fetch = realFetch;
-    await clearLibrarySession();
-  }
+test("databases are listed by category, filtered by keyword and cached", async () => {
+  const docs = Array.from({ length: 51 }, (_, i) =>
+    databaseDoc(`9910000000${String(10 + i)}710126`, `資料庫 ${i}`),
+  );
+  docs[0] = databaseDoc(ID, "IEEE Xplore", {
+    display: { publisher: ["IEEE"], description: ["電機期刊"] },
+    links: [
+      { displayLabel: "使用手冊", linkURL: "https://elib.nutc.edu.tw/guide.pdf" },
+      { displayLabel: "bad", linkURL: "javascript:alert(1)" },
+    ],
+  });
+  await withCatalog(
+    {
+      "/pub/pnxs": (url) => {
+        const offset = Number(url.searchParams.get("offset"));
+        return json({ info: { total: docs.length }, docs: docs.slice(offset, offset + 50) });
+      },
+    },
+    async (calls) => {
+      const all = await searchLibraryDatabases({ category: "英文" });
+      assert.equal(all.count, 51);
+      const searches = () => calls.filter(({ url }) => url.pathname.endsWith("/pub/pnxs"));
+      assert.equal(searches().length, 2);
+      assert.equal(searches()[0].url.searchParams.get("databases"), "category,語文─英文");
+
+      const found = await searchLibraryDatabases({ category: "英文", q: "期刊 ieee" });
+      assert.deepEqual(found.items, [
+        {
+          id: ID,
+          name: "IEEE Xplore",
+          publisher: "IEEE",
+          description: "電機期刊",
+          openPath: `/library/open/database-${ID}`,
+          guides: [{ label: "使用手冊", url: "https://elib.nutc.edu.tw/guide.pdf" }],
+        },
+      ]);
+      assert.equal(searches().length, 2, "a keyword must not ask the school again");
+      await assert.rejects(
+        () => searchLibraryDatabases({ category: "constructor" }),
+        (err) => err?.code === "LIBRARY_INVALID_PARAM",
+      );
+    },
+  );
 });
 
-test("the library page has no old-system login, hold form or room calendar", async () => {
+test("a database opens the catalog's own fresh link, or its record when there is none", async () => {
+  let serviceUrl = "/view/action/uresolver.do?operation=resolveService&package_service_id=1";
+  await withCatalog(
+    { "/pub/edelivery/": () => json({ electronicServices: [{ serviceUrl }] }) },
+    async () => {
+      assert.equal(
+        await resolveLibraryOpenTarget(`database-${ID}`),
+        `https://nutc.primo.exlibrisgroup.com${serviceUrl}`,
+      );
+      serviceUrl = "https://elsewhere.example/view/action/uresolver.do";
+      const fallback = new URL(await resolveLibraryOpenTarget(`database-${ID}`));
+      assert.equal(fallback.origin, "https://nutc.primo.exlibrisgroup.com");
+      assert.match(fallback.search, new RegExp(ID));
+    },
+  );
+});
+
+test("books saved on the school's catalog become ordinary items, and missing ones are counted", async () => {
+  await withCatalog(
+    { "/pub/pnxs/L/": (url) => (url.pathname.endsWith(ID) ? json(makeDoc()) : json({}, 404)) },
+    async () => {
+      const saved = await getSchoolSavedBooks(async () => ({ ids: [ID, OTHER_ID], skipped: 1 }));
+      assert.deepEqual(saved.items.map((item) => item.id), [ID]);
+      assert.equal(saved.skipped, 2);
+    },
+  );
+});
+
+test("the library page uses only the new systems, and asks before every change", async () => {
   const js = await readFile(new URL("../public/library.js", import.meta.url), "utf8");
-  assert.doesNotMatch(js, /\/api\/library\/(?:opac|rooms)\//);
-  assert.doesNotMatch(js, /登入館藏系統/);
-  assert.match(js, /\["account", "續借與預約"/);
-  assert.match(js, /\["rooms", "空間預約系統"/);
+  assert.doesNotMatch(js, /\/api\/library\/(?:opac|overview)|\/go\/library|sirsidynix|library\.nutc\.edu\.tw/);
+  assert.match(js, /\["room-site", "空間預約系統"/);
   assert.match(js, /data\.truncated/);
   // Books saved from the retired catalog lead to a fresh search, not a dead link.
   assert.match(js, /const retired = !RECORD_ID\.test\(item\.id\);/);
+  // Every tile leads to one of this site's pages or to a known school page.
+  const pages = [...js.match(/const NAV = \[([\s\S]*?)\];/)[1].matchAll(/\["([\w-]+)"/g)].map((m) => m[1]);
+  const tiles = [...js.matchAll(/renderServiceGrid\(\[([\s\S]*?)\]\)/g)]
+    .flatMap((grid) => [...grid[1].matchAll(/\["([\w-]+)",/g)].map((m) => m[1]));
+  assert.ok(tiles.length >= 8);
+  for (const key of tiles) {
+    assert.notEqual(pages.includes(key), Object.hasOwn(STATIC_OPEN_TARGETS, key), key);
+  }
+  // Each change is sent from exactly one place: the confirm step.
+  for (const call of [
+    /postAccount\("\/renew", \{ id/g,
+    /postAccount\("\/renew", \{ all/g,
+    /postAccount\("\/requests\/cancel"/g,
+    /postAccount\("\/holds"/g,
+    /postJson\("\/api\/library\/rooms\/book"/g,
+    /postJson\("\/api\/library\/rooms\/cancel"/g,
+  ]) {
+    assert.equal(js.match(call)?.length, 1, String(call));
+  }
 });
