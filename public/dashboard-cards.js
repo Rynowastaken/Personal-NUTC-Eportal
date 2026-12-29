@@ -72,6 +72,7 @@ export function createDashboardModuleCard({
   icon.style.background = rgba(accent, 0.16);
   icon.style.backgroundClip = "padding-box";
   icon.style.boxShadow = "none";
+  card.title = descriptionText;
   const iconGlyph = document.createElement("i");
   iconGlyph.setAttribute("data-lucide", iconName);
   iconGlyph.className = "h-[18px] w-[18px]";
@@ -85,7 +86,7 @@ export function createDashboardModuleCard({
   title.textContent = titleText;
   const description = document.createElement("p");
   description.className =
-    "mt-1 line-clamp-1 text-[12px] font-normal leading-5 text-[var(--muted)]";
+    "dashboard-module-description mt-1 line-clamp-1 text-[12px] font-normal leading-5 text-[var(--muted)]";
   description.textContent = descriptionText;
   copy.append(title, description);
 

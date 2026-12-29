@@ -33,16 +33,18 @@ test("existing account profile updates the hero username using safe textContent"
   assert.doesNotMatch(app, /welcomeUsername\.innerHTML\s*=/);
 });
 
-test("welcome headline matches demo typography while remaining mobile-safe", async () => {
+test("welcome headline keeps its light type and never cuts a long name", async () => {
   const css = await read("public/dashboard.css");
   const demoCss = await read("demo/styles.css");
   assert.match(demoCss, /\.welcome h1 \{ font-size: clamp\(44px/);
-  assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?font-size: clamp\(2\.75rem, 7\.5vw, 6\.5rem\);/);
+  assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?font-size: clamp\(1\.75rem, 4\.6vw, 3\.5rem\);/);
   assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?font-weight: 300;/);
   assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?letter-spacing: -\.04em;/);
   assert.match(css, /#welcomeUsername\s*\{[\s\S]*?color: var\(--primary, #e6a4ad\);/);
   assert.match(css, /overflow-wrap: anywhere;/);
   assert.match(css, /@media \(max-width: 640px\)/);
-  assert.match(css, /font-size: clamp\(1\.6rem, 9vw, 3\.25rem\)/);
-  assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?overflow: clip;/);
+  const titleRules = [...css.matchAll(/\.portal-welcome-title\s*\{([^}]*)\}/g)].map(([, body]) => body);
+  assert.ok(titleRules.length);
+  assert.match(titleRules.join("\n"), /overflow-wrap: anywhere;/);
+  assert.doesNotMatch(titleRules.join("\n"), /white-space: nowrap|overflow: (?:hidden|clip)|text-overflow/);
 });

@@ -9,6 +9,7 @@ const nextLabel = $("#nextClassLabel");
 const nextWhen = $("#nextClassWhen");
 const nextName = $("#nextClassName");
 const nextMeta = $("#nextClassMeta");
+const nextRoom = $("#nextClassRoom");
 const absenceTile = $("#absenceCountTile");
 const absenceValue = $("#absenceCountValue");
 const absenceMeta = $("#absenceCountMeta");
@@ -120,6 +121,7 @@ function renderNextClass() {
     nextTile.classList.remove("live-tile--flood");
     setText(nextLabel, "下一堂");
     setText(nextWhen, "");
+    setText(nextRoom, "");
     setText(nextName, STATUS_TITLES[kind] || (scheduleDetail ? "沒有課表" : "載入中…"));
     setText(nextMeta, scheduleDetail?.message || "本週課表載入後自動更新");
     return;
@@ -131,11 +133,14 @@ function renderNextClass() {
   let when = "";
   let name = "本週已無課程";
   let meta = "好好休息，下週課表會自動出現";
+  let room = "";
 
   if (pick.block) {
     const { block } = pick;
     name = block.name || "未命名課程";
-    meta = [block.room, block.teacher].filter(Boolean).join(" · ") || "教室未提供";
+    room = block.room || "";
+    meta = [block.teacher, pick.kind === "now" ? "" : `${block.startTime}–${block.endTime}`, room ? "" : "教室未提供"]
+      .filter(Boolean).join(" · ");
     if (pick.kind === "now") {
       label = "現在";
       when = `${block.startTime}–${block.endTime}`;
@@ -154,7 +159,8 @@ function renderNextClass() {
   setText(nextWhen, when);
   setText(nextName, name);
   setText(nextMeta, meta);
-  nextTile.setAttribute("aria-label", `${label}：${name}${when ? "，" + when : ""}`);
+  setText(nextRoom, room);
+  nextTile.setAttribute("aria-label", `${label}：${name}${room ? "，" + room : ""}${when ? "，" + when : ""}`);
   // Flip only when real data replaces real data, never on first load.
   if (renderedClass && renderedClass !== label + name) flip(nextTile);
   renderedClass = label + name;
@@ -183,7 +189,7 @@ function renderToday() {
   setText(todayMeta, !todays.length
     ? "今天沒有課"
     : remaining.length
-      ? `今天還有 ${remaining.length} 堂課`
+      ? `還有 ${remaining.length} 堂課，${remaining.map((block) => block.endTime).sort().at(-1)} 下課`
       : "今天的課已結束");
 }
 

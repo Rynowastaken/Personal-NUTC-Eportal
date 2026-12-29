@@ -95,7 +95,7 @@ components:
     textColor: "{colors.foreground}"
     rounded: "{rounded.tile}"
     padding: "{spacing.tile-padding}"
-    height: "148px"
+    height: "132px"
   live-tile-flood:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.control-text}"
@@ -107,7 +107,7 @@ components:
     typography: "{typography.door-title}"
     rounded: "{rounded.tile}"
     padding: "{spacing.door-padding}"
-    height: "148px"
+    height: "60px"
   door-icon-chip:
     rounded: "{rounded.inner}"
     size: "36px"
@@ -121,8 +121,8 @@ components:
     backgroundColor: "{colors.accent}"
     textColor: "{colors.control-text}"
   button-settings:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.control-text}"
+    backgroundColor: "{colors.glass}"
+    textColor: "{colors.foreground}"
     rounded: "{rounded.control}"
     size: "42px"
   button-glass:
@@ -168,7 +168,7 @@ Motion is limited to two signature moves: a press-tilt toward the pointer, and a
 
 **Key Characteristics:**
 - Flat tinted glass, 1px hairline edge, 6px tile shoulders, 4px inner radii.
-- A large, light, lowercase greeting sized so the user's name fits; only an unusually long name clips at the right edge.
+- A large, light, lowercase greeting sized so the user's name fits; a long name wraps and is never cut.
 - Three live tiles (next class, absences, today). Next class floods with the theme primary when a class is on now or later today.
 - Door tiles for the five ePortal modules and for user shortcuts, each tinted by its own palette colour (user-pinned).
 - Albert Sans Light for Latin, system CJK for Chinese, tabular numerals everywhere.
@@ -219,10 +219,10 @@ A dark, plum-tinted glass world with one runtime-driven theme colour, plus quiet
 **Character:** A light, wide-open Latin face at very large sizes, paired with the platform's own Traditional Chinese face. Numbers are tabular across the whole document (`font-variant-numeric: tabular-nums` on body), so times and counts never jitter when a tile flips.
 
 ### Hierarchy
-- **Display** (`display`): the lowercase greeting only. It stays on one line (`white-space: nowrap`) and is clipped by the container edge, never wrapped or shrunk to fit. On phones it steps down to `clamp(3.6rem, 18vw, 5rem)`.
+- **Display** (`display`): the lowercase greeting only, at `clamp(1.75rem, 4.6vw, 3.5rem)` on the dashboard. Long names wrap with balanced lines; they are never clipped.
 - **Numeral** (`numeral`): the big numbers on live tiles (absence count, today's date). Weight 200 is the lightest step in the system.
-- **Headline** (`headline`): the next-class course name. Single line with an ellipsis.
-- **Title** (`title`): Pivot-style section headings (校務系統, 自訂捷徑, 本週課表, 缺曠紀錄): large, light, left-aligned. A 0.75rem faint meta line may sit below.
+- **Headline** (`headline`): the next-class course name and its room, at the same size on one line (weight 500). The name takes an ellipsis; the room never does.
+- **Title** (`title`): section headings (校務系統, 本週課表, 缺曠紀錄, 自訂捷徑): 1.25rem, weight 500, left-aligned with the tiles. A muted meta line may sit below.
 - **Door Title** (`door-title`): module and shortcut names. 19px on phones.
 - **Body** (`body`): the greeting subtitle and Hitokoto quote, max 62ch.
 - **Label** (`label`): the tile label row (下一堂 / 現在 / 缺曠 / 週四), muted, paired with a 16px icon or a tabular time on the right.
@@ -231,22 +231,22 @@ A dark, plum-tinted glass world with one runtime-driven theme colour, plus quiet
 
 ### Named Rules
 
-**The Light Giant Rule.** Size carries hierarchy, not weight. Display, numeral, headline and title are all 200 to 300. Weight 500 to 600 is for small labels, buttons and list item names only.
+**The Light Giant Rule.** Size carries hierarchy, not weight. Display and numeral are 300. Weight 500 to 600 is for the next class, section headings, door names, small labels, buttons and list item names.
 
 **The Tabular Time Rule.** Every time, date, count and range uses tabular numerals. Time ranges use an en dash (14:00–14:59).
 
 ## Layout
 
-The page is a single centred column (max `container`) with gutters that grow from phone to desktop. Sections are stacked: top bar, greeting, live wall, ePortal doors, shortcuts, then the schedule and absence pair.
+The page is a single centred column (max `container`) with gutters that grow from phone to desktop. Sections are stacked: top bar, greeting, live wall, ePortal doors, then the schedule beside a side column of absences and shortcuts.
 
 - **The wall:** a four-column grid with `tile-gap`. The next-class tile spans two columns. At 900px and below the wall drops to two columns and the wide tile spans the full row.
 - **ePortal doors** use an auto-fit grid (min 176px). The fixed set of five always fills one row on desktop.
-- **Shortcut doors** use auto-fill with the same 176px minimum, so a short list stays tile-sized instead of stretching. Both door grids become two columns at 900px.
-- **Schedule and absences** sit side by side at `lg` (schedule ~1.75fr, absences min 300px). Absences come first on narrow screens.
+- **Shortcut doors** stack in one column under the absences, and use two columns on phones.
+- **Schedule and absences** sit side by side at `lg` (schedule ~1.75fr, absences min 300px). On narrow screens the order is schedule, absences, shortcuts.
 - **The phone schedule:** day columns are at least 104px on phones (72px otherwise) inside a horizontal scroller. A 56px period column is sticky on the left and near-opaque. On load the scroller jumps to today's column when the week doesn't fit.
 - **Top bar:** identity (avatar tile, school name, product name) on the left. Status and the settings button on the right, both on a 42px control grid.
 
-**The Name Fits Rule.** The greeting is sized so a typical name shows in full on desktop and phone (user-pinned: the owner rejected a size that cut off their name). On desktop it stays on one line with clip as a safety net for very long names; on phones (≤640px) it wraps with balanced lines so the name is never cut. Line-height leaves room for descenders.
+**The Name Fits Rule.** The greeting always shows the whole name on desktop and phone (user-pinned: the owner rejected a size that cut off their name). Very long names wrap; nothing is clipped. Line-height leaves room for descenders.
 
 ## Elevation & Depth
 
@@ -267,17 +267,17 @@ The corners are square-shouldered: `tile` on every pane (tiles, doors, overview 
 ## Components
 
 ### Live Tiles
-Data first, at least 148px tall, with a label row on top and the value plus meta on the bottom.
-- **Next class (wide):** the label switches between 下一堂, 現在 and 下次上課, with a tabular time on the right. It **floods** (primary at 78% over dark glass, 70% primary edge, ink text, label and meta at 72% ink) only when a class is on now or later today. A class on a later day, or no class at all, stays plain glass.
+Data first, at least 132px tall (112px on phones), with a label row on top and the value plus meta on the bottom.
+- **Next class (wide):** the label switches between 下一堂, 現在 and 下次上課, with a tabular time on the right. It **floods** (primary at 92% over dark glass, 70% primary edge, ink text throughout) only when a class is on now or later today. A class on a later day, or no class at all, stays plain glass.
 - **Absences:** a big numeral total, plus up to three category counts in the meta line.
-- **Today:** weekday label, big date numeral, and a remaining-classes line.
+- **Today:** weekday label, big date numeral, and a line with the classes left and when the last one ends.
 - **Flip:** a face flips (620ms, rotateX ±88deg) only when real data replaces real data, never on first load.
 - **Focus:** a 2px primary outline with 2px offset. On a flooded tile the outline uses foreground.
 
 ### Door Tiles
-- **Shape:** `tile` radius, hairline edge, at least 128px tall (148px from `sm`), 16px padding.
+- **Shape:** `tile` radius, hairline edge, one compact row at least 60px tall.
 - **Fill:** the door's own palette tint as a gradient (26% to 10% to dark glass). This is user-pinned.
-- **Content:** a 36px tinted icon chip top-left, the title and a one-line muted description bottom-left, and a 28px arrow top-right that nudges 2px up-right on hover.
+- **Content:** a 36px tinted icon chip, the title and an arrow on one line. The one-line description shows only while the full module list is open; otherwise it is the hover title.
 - **Parity:** built-in modules (buttons) and pinned shortcuts (anchors) share one renderer and one look.
 
 ### Buttons
@@ -289,7 +289,7 @@ Data first, at least 148px tall, with a label row on top and the value plus meta
 
 ### Schedule Grid
 - **Cells:** hairline right and bottom rules. Today's column gets a light primary wash, and its header gets a 22% primary wash plus a 2px primary bottom rule.
-- **Blocks:** `inner` radius, inset 2–3px from the cell edges, with a quiet hashed course tint. The block in progress is the one flooded block (primary at 82%, ink text, a 現在 badge in ink with primary text). Blocks on calendar no-class days fade to 45% opacity and lose saturation.
+- **Blocks:** `inner` radius, inset 2–3px from the cell edges, with a quiet hashed course tint opaque enough to hide the period lines behind it. Name first, room second, from the top; teacher and end time are in the hover title. Finished classes step back, the next class today has a 2px primary outline, and the block in progress is the one flooded block (primary, ink text, a 現在 badge in ink with primary text). Blocks on calendar no-class days fade to 45% opacity and lose saturation.
 
 ### Absence List
 - One inline summary line (`label count · label count`), then a hairline-divided list. Each row has the course name (semibold), a muted meta line, and a status line led by a 6px palette-coloured dot.
@@ -300,13 +300,13 @@ Data first, at least 148px tall, with a label row on top and the value plus meta
 - Then two clear actions: 重試 (primary) and 回到首頁 (glass).
 
 ### Navigation / Top Bar
-- The avatar sits in a primary-soft tile with a primary-ring edge. The school name is a small muted line above the product name. The status pill is collapsible to a bare 42px icon and coloured primary when connected. The settings button is solid primary (user-pinned).
+- The avatar sits in a primary-soft tile with a primary-ring edge. The school name is a small muted line above the product name. The status pill is collapsible to a bare 42px icon and coloured primary when connected. The settings button is glass, so the next class is the only solid block.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** read every colour from the theme variables (`--primary`, `--primary-soft`, `--primary-ring`, `--control-*`) so the owner's colour, saturation and brightness controls drive the whole page.
-- **Do** keep flood strength (primary at 78–82%) for "now" and "later today" only.
+- **Do** keep flood strength (primary at 92–100%) for "now" and "later today" only.
 - **Do** pass any palette colour used as a tint or glyph colour through legibleAccent, so dark swatches stay visible on glass.
 - **Do** give every tile and control `box-shadow: none`, one hairline, and the shared blur and saturate.
 - **Do** keep press-tilt and data-change flip as the only motion on the dashboard, and turn both off under `prefers-reduced-motion`.
@@ -314,10 +314,10 @@ Data first, at least 148px tall, with a label row on top and the value plus meta
 - **Do** keep phone schedule columns at least 104px wide, with a sticky opaque period column and auto-scroll to today.
 
 ### Don't:
-- **Don't** "fix" the user-pinned door tints, icon chips, accent username or accent settings button to satisfy the One Accent Rule.
+- **Don't** "fix" the user-pinned door tints, icon chips, or accent username to satisfy the One Accent Rule.
 - **Don't** use side stripes or nested cards in the absence list. Use hairline dividers and a small status dot.
 - **Don't** add page-load entrance staggers, fades or rises to the dashboard wall.
 - **Don't** add sheen, inner highlights, bevels or drop shadows to panes.
-- **Don't** shrink or wrap the greeting to make it fit.
+- **Don't** clip the greeting. Wrap a long name instead.
 - **Don't** use tracked uppercase eyebrows or kickers above headings. Section titles stand alone as large light headings.
 - **Don't** let any non-primary hue mark today, now, focus or connected.

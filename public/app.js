@@ -1456,7 +1456,7 @@ function renderScheduleGrid() {
     : `${56 + dayIndices.length * dayMin}px`;
   const hasCalendarLabels = dayIndices.some((dayIndex) => calendarForDay(dayIndex)?.label);
   grid.style.gridTemplateRows =
-    `${hasCalendarLabels ? "minmax(78px, auto)" : "clamp(58px, 13vw, 70px)"} repeat(${periodIndices.length}, minmax(clamp(68px, 16vw, 82px), auto))`;
+    `${hasCalendarLabels ? "minmax(78px, auto)" : "56px"} repeat(${periodIndices.length}, minmax(58px, auto))`;
 
   const corner = document.createElement("div");
   corner.className =
@@ -1488,7 +1488,7 @@ function renderScheduleGrid() {
 
     const date = document.createElement("span");
     date.className = isToday
-      ? "mt-1 text-[10px] font-semibold text-[var(--primary)] sm:text-xs"
+      ? "mt-1 text-[11px] font-semibold text-[var(--foreground)] sm:text-xs"
       : "mt-1 text-[10px] font-medium text-[var(--muted)] sm:text-xs";
     date.textContent = weekDates[dayIndex] || "";
 
@@ -1523,10 +1523,9 @@ function renderScheduleGrid() {
     slot.textContent = period.slot;
 
     const time = document.createElement("span");
-    time.className =
-      "mt-1.5 text-[9px] font-medium leading-[1.3] text-[var(--muted)] sm:mt-2 sm:text-[10px]";
-    time.textContent = `${startTime}\n│\n${endTime}`;
-    time.style.whiteSpace = "pre-line";
+    time.className = "schedule-time";
+    time.textContent = startTime;
+    periodLabel.title = `第 ${period.slot} 節 ${startTime}–${endTime}`;
 
     periodLabel.append(slot, time);
     grid.append(periodLabel);
@@ -1544,6 +1543,11 @@ function renderScheduleGrid() {
       grid.append(cell);
     });
   });
+
+  // The class the top tile points to is outlined here too.
+  const nextBlock = blocks.find((block) => block.dayIndex === today &&
+    !calendarForDay(block.dayIndex)?.noClass &&
+    (clockMinutes(block.startTime) ?? -1) > nowMinutes);
 
   blocks.forEach((block) => {
     const compactColumn = dayColumn.get(block.dayIndex);
@@ -1566,7 +1570,7 @@ function renderScheduleGrid() {
 
     const card = document.createElement("article");
     card.className =
-      "z-10 m-[2px] flex min-h-0 min-w-0 flex-col justify-end overflow-hidden rounded-[4px] border p-2.5 text-left text-[var(--foreground)] transition-colors duration-150 hover:border-white/[.28] sm:m-[3px] sm:p-3";
+      "z-10 m-[2px] schedule-block flex min-h-0 min-w-0 flex-col justify-start overflow-hidden rounded-[4px] border p-2.5 text-left text-[var(--foreground)] transition-colors duration-150 hover:border-white/[.28] sm:m-[3px] sm:p-3";
     card.style.gridColumn = String(compactColumn);
     card.style.gridRow = `${compactStartRow} / ${compactEndRow + 1}`;
     // The class in progress is the one flooded tile; the rest stay tinted glass.
@@ -1574,6 +1578,12 @@ function renderScheduleGrid() {
     card.style.borderColor = isNow ? primary : theme.border;
     card.style.boxShadow = "none";
     if (isNow) card.style.color = "var(--control-text)";
+    const isPast = today >= 0 && (block.dayIndex < today ||
+      (block.dayIndex === today && endMinutes !== null && nowMinutes > endMinutes));
+    card.style.setProperty("--block-accent", theme.accent);
+    if (isNow) card.dataset.state = "now";
+    else if (isPast) card.dataset.state = "past";
+    else if (block === nextBlock) card.dataset.state = "next";
     card.title = [
       block.name,
       block.room,
@@ -1609,9 +1619,8 @@ function renderScheduleGrid() {
     }
 
     const meta = document.createElement("span");
-    meta.className =
-      "mt-1 line-clamp-2 break-words text-[10px] font-medium leading-4 text-[var(--muted)] sm:text-[11px]";
-    meta.textContent = [block.room, block.teacher].filter(Boolean).join(" · ");
+    meta.className = "schedule-block-meta";
+    meta.textContent = block.room || block.teacher || "";
     if (isNow) meta.style.color = "inherit";
 
     card.append(titleRow);

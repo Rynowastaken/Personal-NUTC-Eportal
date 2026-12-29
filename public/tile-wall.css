@@ -189,3 +189,19 @@ button.live-tile { cursor: pointer; font: inherit; }
   .live-tile-face[data-flip="true"] { animation: none; }
 }
 
+/* The next-class name and its room share one line. */
+.next-class-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1.25rem;
+  min-width: 0;
+}
+
+.next-class-room {
+  flex: none;
+}
+
+.next-class-room:empty {
+  display: none;
+}
