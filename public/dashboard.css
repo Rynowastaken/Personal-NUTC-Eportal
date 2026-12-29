@@ -1008,6 +1008,16 @@ main { --muted: rgba(247,241,246,.76); --faint: rgba(247,241,246,.66); }
 .modules-expanded .dashboard-module-description { display: block; margin-top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .module-pin-btn { top: 50%; transform: translateY(-50%); }
 
+/* Six pinned systems share one desktop row, or two full rows when narrower.
+ * The open list keeps wider doors for its pin buttons. */
+@media (min-width: 901px) {
+  #moduleSection:not(.modules-expanded) #moduleGrid:has(> :nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1100px) {
+  #moduleSection:not(.modules-expanded) #moduleGrid:has(> :nth-child(6):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  #moduleSection:not(.modules-expanded) #moduleGrid:has(> :nth-child(6):last-child) .dashboard-module-action { display: none; }
+}
+
 /* Only the next class is solid colour; every other button is glass. */
 #studentOverviewGrid .portal-button, #customLinksSection button, #settingsButton {
   border: 1px solid var(--glass-edge) !important;
@@ -1023,8 +1033,16 @@ main { --muted: rgba(247,241,246,.76); --faint: rgba(247,241,246,.66); }
 }
 #customLinksSection button { min-height: 36px !important; }
 
-.overview-side { display: grid; min-width: 0; align-content: start; gap: 1.5rem; }
-.overview-side .tile-wall--doors { grid-template-columns: minmax(0, 1fr); }
+/* One column: shortcuts come straight after the systems, within quick reach.
+ * Two columns: they move below the absences, beside the timetable. */
+#customLinksGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1024px) {
+  #studentOverviewGrid { grid-template-rows: auto 1fr; }
+  #classScheduleSection { grid-column: 1; grid-row: 1 / span 2; }
+  #absenceListSection { grid-column: 2; grid-row: 1; }
+  #customLinksSection { grid-column: 2; grid-row: 2; }
+  #customLinksGrid { grid-template-columns: minmax(0, 1fr); }
+}
 #absenceListContent { min-height: 0; }
 
 /* Timetable: names first, room second, finished classes step back. */
@@ -1036,6 +1054,10 @@ main { --muted: rgba(247,241,246,.76); --faint: rgba(247,241,246,.66); }
 .schedule-block-meta { margin-top: .1rem; font-size: .78rem; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
 .schedule-block[data-state="past"] { background-color: rgba(24,20,28,.86) !important; border-color: rgba(255,255,255,.08) !important; }
 .schedule-block[data-state="past"] strong, .schedule-block[data-state="past"] .schedule-block-meta { color: rgba(247,241,246,.62); font-weight: 400; }
+/* Cancelled by the calendar: a dashed, untinted block that stays readable. */
+.schedule-block[data-state="off"] { border-style: dashed !important; border-color: rgba(255,255,255,.24) !important; background-color: rgba(24,20,28,.86) !important; }
+.schedule-block[data-state="off"] strong { color: rgba(247,241,246,.74); font-weight: 400; }
+.schedule-block[data-state="off"] .schedule-block-meta { color: rgba(247,241,246,.7); }
 .schedule-block[data-state="next"] { border-color: var(--primary) !important; box-shadow: inset 0 0 0 1px var(--primary) !important; }
 
 @media (max-width: 640px) {
@@ -1043,7 +1065,7 @@ main { --muted: rgba(247,241,246,.76); --faint: rgba(247,241,246,.66); }
   .live-tile--wide { min-height: 124px; }
   .tile-wall--fill { gap: .5rem; }
   .dashboard-module-action { display: none !important; }
-  .overview-side .tile-wall--doors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #customLinksSection .wall-heading-meta { display: none; }
 }
 
 /* Text that sits straight on the photo carries its own soft shade. */

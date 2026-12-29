@@ -1594,8 +1594,7 @@ function renderScheduleGrid() {
       .filter(Boolean)
       .join(" · ");
     if (calendarInfo?.noClass) {
-      card.style.opacity = "0.45";
-      card.style.filter = "saturate(0.55)";
+      card.dataset.state = "off";
       card.setAttribute("aria-label", card.title);
     }
 

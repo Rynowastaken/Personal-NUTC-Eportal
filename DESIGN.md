@@ -240,9 +240,9 @@ A dark, plum-tinted glass world with one runtime-driven theme colour, plus quiet
 The page is a single centred column (max `container`) with gutters that grow from phone to desktop. Sections are stacked: top bar, greeting, live wall, ePortal doors, then the schedule beside a side column of absences and shortcuts.
 
 - **The wall:** a four-column grid with `tile-gap`. The next-class tile spans two columns. At 900px and below the wall drops to two columns and the wide tile spans the full row.
-- **ePortal doors** use an auto-fit grid (min 176px). The fixed set of five always fills one row on desktop.
-- **Shortcut doors** stack in one column under the absences, and use two columns on phones.
-- **Schedule and absences** sit side by side at `lg` (schedule ~1.75fr, absences min 300px). On narrow screens the order is schedule, absences, shortcuts.
+- **ePortal doors** use an auto-fit grid (min 176px). Five or six pinned systems fill one row on desktop; six drop their arrows to fit.
+- **Shortcut doors** follow the ePortal doors in two columns on phones and tablets (the owner wants them within quick reach there, never at the bottom). At `lg` they stack in one column under the absences.
+- **Schedule and absences** sit side by side at `lg` (schedule ~1.75fr, absences min 300px). On narrow screens the order is shortcuts, schedule, absences.
 - **The phone schedule:** day columns are at least 104px on phones (72px otherwise) inside a horizontal scroller. A 56px period column is sticky on the left and near-opaque. On load the scroller jumps to today's column when the week doesn't fit.
 - **Top bar:** identity (avatar tile, school name, product name) on the left. Status and the settings button on the right, both on a 42px control grid.
 
@@ -289,7 +289,7 @@ Data first, at least 132px tall (112px on phones), with a label row on top and t
 
 ### Schedule Grid
 - **Cells:** hairline right and bottom rules. Today's column gets a light primary wash, and its header gets a 22% primary wash plus a 2px primary bottom rule.
-- **Blocks:** `inner` radius, inset 2–3px from the cell edges, with a quiet hashed course tint opaque enough to hide the period lines behind it. Name first, room second, from the top; teacher and end time are in the hover title. Finished classes step back, the next class today has a 2px primary outline, and the block in progress is the one flooded block (primary, ink text, a 現在 badge in ink with primary text). Blocks on calendar no-class days fade to 45% opacity and lose saturation.
+- **Blocks:** `inner` radius, inset 2–3px from the cell edges, with a quiet hashed course tint opaque enough to hide the period lines behind it. Name first, room second, from the top; teacher and end time are in the hover title. Finished classes step back, the next class today has a 2px primary outline, and the block in progress is the one flooded block (primary, ink text, a 現在 badge in ink with primary text). Blocks on calendar no-class days lose their tint and take a dashed edge, and stay readable (at least 4.5:1).
 
 ### Absence List
 - One inline summary line (`label count · label count`), then a hairline-divided list. Each row has the course name (semibold), a muted meta line, and a status line led by a 6px palette-coloured dot.

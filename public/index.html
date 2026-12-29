@@ -332,6 +332,25 @@
         id="studentOverviewGrid"
         class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.75fr)_minmax(300px,.75fr)] lg:items-start"
       >
+        <section id="customLinksSection" class="min-w-0">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
+            <div>
+              <h2 class="wall-heading">自訂捷徑</h2>
+              <p class="wall-heading-meta">釘選常用網頁，所有裝置共用。</p>
+            </div>
+            <div id="customLinksButtonReactRoot">
+              <!-- Works without JS build: React/shadcn replaces this fallback on mount. -->
+              <button id="manageCustomLinks"
+                class="portal-button inline-flex min-h-[42px] items-center gap-2 rounded-[5px] px-3.5 text-xs font-semibold"
+                type="button">
+                <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i>
+                <span>新增 / 管理捷徑</span>
+              </button>
+            </div>
+          </div>
+          <div id="customLinksGrid" class="tile-wall tile-wall--doors"
+            aria-live="polite"></div>
+        </section>
         <section id="classScheduleSection" class="min-w-0">
           <div class="mb-3 flex items-end justify-between gap-3 px-1">
             <div class="min-w-0">
@@ -385,78 +404,57 @@
             </div>
           </div>
         </section>
-        <div class="overview-side">
-          <section id="absenceListSection" class="min-w-0">
-            <div class="mb-3 flex items-end justify-between gap-3 px-1">
-              <div class="min-w-0">
-                <h2 class="wall-heading">缺曠紀錄</h2>
-                <p
-                  id="absenceMeta"
-                  class="wall-heading-meta truncate"
-                >
-                  等待 Server ePortal 狀態確認
-                </p>
-              </div>
-
-              <button
-                id="absenceRefreshButton"
-                class="portal-button inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-[5px] px-3 text-xs font-semibold"
-                type="button"
-                aria-label="重新整理缺曠紀錄"
-                title="重新整理缺曠紀錄"
+        <section id="absenceListSection" class="min-w-0">
+          <div class="mb-3 flex items-end justify-between gap-3 px-1">
+            <div class="min-w-0">
+              <h2 class="wall-heading">缺曠紀錄</h2>
+              <p
+                id="absenceMeta"
+                class="wall-heading-meta truncate"
               >
-                <i data-lucide="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
-                <span class="hidden sm:inline">更新</span>
-              </button>
+                等待 Server ePortal 狀態確認
+              </p>
             </div>
 
-            <div
-              id="absenceListCard"
-              class="dashboard-overview-glass overflow-hidden rounded-[8px] border border-white/[.12] backdrop-blur-[18px] backdrop-saturate-[170%]"
+            <button
+              id="absenceRefreshButton"
+              class="portal-button inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-[5px] px-3 text-xs font-semibold"
+              type="button"
+              aria-label="重新整理缺曠紀錄"
+              title="重新整理缺曠紀錄"
             >
-              <div
-                id="absenceListContent"
-                class="min-h-[180px] p-3 sm:p-4"
-                aria-live="polite"
-                aria-busy="true"
-              >
-                <div class="flex min-h-[150px] items-center justify-center gap-3 px-3 text-center text-sm font-medium text-[var(--muted)]">
-                  <svg
-                    viewBox="0 0 24 24"
-                    class="h-4 w-4 animate-spin"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
-                  </svg>
-                  <span>登入狀態確認後載入 AIS 缺曠紀錄</span>
-                </div>
+              <i data-lucide="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
+              <span class="hidden sm:inline">更新</span>
+            </button>
+          </div>
+
+          <div
+            id="absenceListCard"
+            class="dashboard-overview-glass overflow-hidden rounded-[8px] border border-white/[.12] backdrop-blur-[18px] backdrop-saturate-[170%]"
+          >
+            <div
+              id="absenceListContent"
+              class="min-h-[180px] p-3 sm:p-4"
+              aria-live="polite"
+              aria-busy="true"
+            >
+              <div class="flex min-h-[150px] items-center justify-center gap-3 px-3 text-center text-sm font-medium text-[var(--muted)]">
+                <svg
+                  viewBox="0 0 24 24"
+                  class="h-4 w-4 animate-spin"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                </svg>
+                <span>登入狀態確認後載入 AIS 缺曠紀錄</span>
               </div>
             </div>
-          </section>
-          <section id="customLinksSection" class="min-w-0">
-            <div class="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
-              <div>
-                <h2 class="wall-heading">自訂捷徑</h2>
-                <p class="wall-heading-meta">釘選常用網頁，所有裝置共用。</p>
-              </div>
-              <div id="customLinksButtonReactRoot">
-                <!-- Works without JS build: React/shadcn replaces this fallback on mount. -->
-                <button id="manageCustomLinks"
-                  class="portal-button inline-flex min-h-[42px] items-center gap-2 rounded-[5px] px-3.5 text-xs font-semibold"
-                  type="button">
-                  <i data-lucide="plus" class="h-4 w-4" aria-hidden="true"></i>
-                  <span>新增 / 管理捷徑</span>
-                </button>
-              </div>
-            </div>
-            <div id="customLinksGrid" class="tile-wall tile-wall--doors"
-              aria-live="polite"></div>
-          </section>
-        </div>
+          </div>
+        </section>
       </section>
     </main>
 
