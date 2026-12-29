@@ -109,8 +109,8 @@ components:
     padding: "{spacing.door-padding}"
     height: "60px"
   door-icon-chip:
-    rounded: "{rounded.inner}"
-    size: "36px"
+    rounded: "8px"
+    size: "38px"
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.control-text}"
@@ -204,7 +204,7 @@ A dark, plum-tinted glass world with one runtime-driven theme colour, plus quiet
 **The One Accent Rule.** The theme primary is the only colour that marks a *live state*: now, today, focused, connected. No other hue may flood a tile, mark today, or draw a focus ring. Identity tints (doors, courses, absence dots) are a different job. They stay quiet and never compete with the flood.
 
 **The User-Pinned Tint Exceptions.** The owner chose "Go with the Flat tiles direction but I liked the tinted glass theme". The following are deliberate and must not be "fixed" to satisfy the One Accent Rule:
-1. **Per-module door tints and coloured icon chips.** Each door gets its own palette colour (palette order 0, 1, 2, 3, 1). The colour is run through legibleAccent, washed into the pane as a 160deg gradient, and repeated in a 4px-radius icon chip with a tinted fill, tinted hairline and tinted glyph.
+1. **Per-module door tints.** Each door gets its own palette colour (palette order 0, 1, 2, 3, 1). The colour is run through legibleAccent, washed into the pane as a 160deg gradient. The icon tile itself uses the shared theme-coloured style (see Icons).
 2. **The accent-coloured username in the greeting.** The name renders in primary at weight 400 inside the light 300 greeting.
 3. **The accent-filled settings button.** The 42px settings control is solid primary with ink text and the honey hover fill.
 
@@ -277,8 +277,17 @@ Data first, at least 132px tall (112px on phones), with a label row on top and t
 ### Door Tiles
 - **Shape:** `tile` radius, hairline edge, one compact row at least 60px tall.
 - **Fill:** the door's own palette tint as a gradient (26% to 10% to dark glass). This is user-pinned.
-- **Content:** a 36px tinted icon chip, the title and an arrow on one line. The one-line description shows only while the full module list is open; otherwise it is the hover title.
+- **Content:** a 38px icon tile (see Icons), the title and an arrow on one line. The one-line description shows only while the full module list is open; otherwise it is the hover title.
 - **Parity:** built-in modules (buttons) and pinned shortcuts (anchors) share one renderer and one look.
+
+### Icons
+- **One set:** every page draws from `public/icons.js`. Icons are solid and two-tone: the key shape in the text colour, its partner at 45%. The same thing always gets the same icon (timetable = calendar, grades = chart, absences = clipboard, library = books).
+- **Tile:** module and row icons sit on a dark 8px-radius tile in the lightened primary, never in per-module colours. Red and green tiles are kept for real warnings and successes.
+- **Small controls:** arrows, chevrons, close, check and plus stay simple strokes.
+- **Favicon:** four tiles, the last one a doorway. The exam paper keeps its own 試 seal.
+
+### Inner pages (AIS, Library, TronClass)
+- They share the owner's photo, the backdrop shade and the glass panes through `hub-glass.css`. Section headings are 1.25rem/500, one solid block marks the class on now or next, and page chrome never uses pills or side stripes.
 
 ### Buttons
 - **Shape:** `control` radius. Minimum height 42–44px for primary actions, 36px for in-panel refresh.
@@ -314,7 +323,7 @@ Data first, at least 132px tall (112px on phones), with a label row on top and t
 - **Do** keep phone schedule columns at least 104px wide, with a sticky opaque period column and auto-scroll to today.
 
 ### Don't:
-- **Don't** "fix" the user-pinned door tints, icon chips, or accent username to satisfy the One Accent Rule.
+- **Don't** "fix" the user-pinned door tints or accent username to satisfy the One Accent Rule.
 - **Don't** use side stripes or nested cards in the absence list. Use hairline dividers and a small status dot.
 - **Don't** add page-load entrance staggers, fades or rises to the dashboard wall.
 - **Don't** add sheen, inner highlights, bevels or drop shadows to panes.

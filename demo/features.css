@@ -1,6 +1,6 @@
 
 /* Production-feature previews built on the same restrained tinted-glass tokens. */
-:root { --demo-primary: #e6a4ad; }
+:root { --demo-primary: #e6a4ad; --primary: var(--demo-primary); }
 .welcome h1 span { color: var(--demo-primary); }
 .brand-icon { color: var(--demo-primary); }
 .primary-button { background: var(--demo-primary); border-color: var(--demo-primary); }
@@ -160,7 +160,7 @@ body[data-custom-background="true"] .backdrop-pattern { opacity: .05; }
   box-shadow: none;
   transition: background-color .16s ease, border-color .16s ease, color .16s ease;
 }
-.settings-card-icon .icon { width: 16px; height: 16px; }
+.settings-card-icon .icon { width: 20px; height: 20px; }
 .settings-card-title { font-size: 15px; font-weight: 400; letter-spacing: -.01em; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-card-meta { display: inline-flex; align-items: center; gap: 9px; flex: none; }
 .settings-card-summary { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }

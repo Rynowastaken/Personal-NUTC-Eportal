@@ -341,12 +341,13 @@ test("a session-bound SSO capture is rejected instead of shown to the student", 
   assert.match(server, /EPORTAL_HANDOFF_SESSION_BOUND/);
 });
 
-test("the TronClass pages use the dashboard's colours but not its background image", async () => {
+test("the TronClass pages use the dashboard's colours and background", async () => {
   const html = await read("../public/tronclass.html");
   const page = await read("../public/tronclass.js");
   assert.match(html, /<script src="\/theme-defaults\.js\?v=\d+"><\/script>/);
   assert.match(html, /<script src="\/theme\.js\?v=\d+"><\/script>\s*<script src="\/tronclass\.js">/);
-  assert.doesNotMatch(html, /portalBackdrop/);
+  assert.match(html, /id="portalBackdrop"/);
+  assert.match(html, /href="\/hub-glass\.css"/);
   assert.match(page, /window\.NutcTheme\?\.init\?\.\(\)/);
   // The theme's inline variables must not be shadowed by fixed page colours.
   assert.doesNotMatch(page, /--primary: #/);

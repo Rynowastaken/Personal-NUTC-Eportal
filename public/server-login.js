@@ -79,9 +79,7 @@ function writeStoredToken(value) {
 }
 
 function renderIcons() {
-  if (window.lucide) {
-    window.lucide.createIcons();
-  }
+  window.NutcIcons?.render();
 }
 
 function setStatus(kind, title) {

@@ -26,8 +26,12 @@ test("every hub page and demo entry loads the shared helpers first", async () =>
     assert.ok(core > 0 && core < html.indexOf(`src="/${hub}.js"`));
     const demoCore = entry.indexOf("../public/hub-core.js");
     assert.ok(demoCore > 0 && demoCore < entry.indexOf(`../public/${hub}.js`));
-    assert.match(page, /\.\.\.NutcHub\.ICONS,/);
-    assert.doesNotMatch(page, /new Map\(\);\s*function icon\(name\)/);
+    const icons = html.indexOf('src="/icons.js"');
+    assert.ok(icons > 0 && icons < core);
+    const demoIcons = entry.indexOf("../public/icons.js");
+    assert.ok(demoIcons > 0 && demoIcons < demoCore);
+    assert.match(page, /const \{ icon \} = NutcHub;/);
+    assert.doesNotMatch(page, /const ICONS = \{/);
   }
 });
 

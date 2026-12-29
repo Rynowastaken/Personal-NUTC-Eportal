@@ -48,8 +48,6 @@ export function createDashboardModuleCard({
   // Core glass surfaces must render even when generated CSS is stale on a
   // mobile browser or the server was restarted before rebuilding its assets.
   // The stylesheet only adds the press tilt and hover wash.
-  const rgba = window.NutcTheme?.rgba ||
-    ((_color, alpha) => "rgba(45, 40, 50, " + alpha + ")");
   card.style.setProperty("--module-accent", accent);
   // The same flat dark glass as the live tiles and the schedule and absence
   // panels; the accent colour stays on the icon chip.
@@ -66,15 +64,16 @@ export function createDashboardModuleCard({
   const icon = document.createElement("span");
   icon.className =
     "dashboard-module-icon relative z-10 grid h-9 w-9 shrink-0 place-items-center";
-  icon.style.color = accent;
-  icon.style.borderRadius = "4px";
-  icon.style.border = "1px solid " + rgba(accent, 0.3);
-  icon.style.background = rgba(accent, 0.16);
+  // icons.css gives every tile the theme colour; these only cover stale CSS.
+  icon.style.color = "var(--primary)";
+  icon.style.borderRadius = "8px";
+  icon.style.border = "1px solid rgba(255,255,255,.06)";
+  icon.style.background = "rgba(28,22,32,.92)";
   icon.style.backgroundClip = "padding-box";
   icon.style.boxShadow = "none";
   card.title = descriptionText;
   const iconGlyph = document.createElement("i");
-  iconGlyph.setAttribute("data-lucide", iconName);
+  iconGlyph.setAttribute("data-icon", iconName);
   iconGlyph.className = "h-[18px] w-[18px]";
   icon.append(iconGlyph);
 
@@ -100,7 +99,7 @@ export function createDashboardModuleCard({
   arrow.style.backgroundClip = "padding-box";
   arrow.style.boxShadow = "none";
   const arrowGlyph = document.createElement("i");
-  arrowGlyph.setAttribute("data-lucide", trailingIcon);
+  arrowGlyph.setAttribute("data-icon", trailingIcon);
   arrowGlyph.setAttribute("aria-hidden", "true");
   arrowGlyph.className = "h-[16px] w-[16px]";
   arrow.append(arrowGlyph);

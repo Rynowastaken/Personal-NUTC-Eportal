@@ -6,22 +6,22 @@
   const STORAGE = "nutc-portal-demo-v1";
   const DEFAULT_SHORTCUTS = [{ name: "示範捷徑", url: "https://example.com", pinned: true }];
   const DEMO_SERVICE_LIST = Object.freeze([
-    { id: "student", name: "學生管理", subtitle: "課表、學籍與學生資訊", icon: "cap", accent: "218 184 125", defaultPinned: true, demoHref: "./ais.html", description: "互動展示學生管理中心（/ais）：課表、缺曠、成績、修課進度、個人資料與校務公告。" },
+    { id: "student", name: "學生管理", subtitle: "課表、學籍與學生資訊", icon: "graduation-cap", accent: "218 184 125", defaultPinned: true, demoHref: "./ais.html", description: "互動展示學生管理中心（/ais）：課表、缺曠、成績、修課進度、個人資料與校務公告。" },
     { id: "mail", name: "WebMail", subtitle: "校務信箱與通知", icon: "mail", accent: "108 196 199", defaultPinned: true, description: "校務信箱通知入口的示範。公開 Demo 不會開啟或讀取真實信件。" },
-    { id: "events", name: "活動報名", subtitle: "活動、報名與投票", icon: "check", accent: "114 173 111", defaultPinned: true, description: "校園活動與投票入口的示範。此處不會送出任何實際報名。" },
+    { id: "events", name: "活動報名", subtitle: "活動、報名與投票", icon: "clipboard-check", accent: "114 173 111", defaultPinned: true, description: "校園活動與投票入口的示範。此處不會送出任何實際報名。" },
     { id: "learning", name: "學習歷程", subtitle: "EP 學習歷程與成果", icon: "route", accent: "242 112 132", defaultPinned: true, description: "展示 EP 學習歷程與成果查詢的入口樣式。所有內容均為樣本。" },
-    { id: "tron", name: "TronClass", subtitle: "課程、教材、作業與測驗", icon: "book", accent: "117 189 178", defaultPinned: true, demoHref: "./tronclass.html", description: "互動展示 TronClass 學習中心：待辦、課程章節、練習測驗作答與問 AI 解析。" },
-    { id: "library", name: "圖書館系統", subtitle: "館藏查詢與電子資源", icon: "book", accent: "218 184 125", defaultPinned: true, demoHref: "./library.html", description: "互動展示圖書館中心：全館館藏、標籤篩選、書目詳情、個人清單與電子資料庫。" },
-    { id: "code-judger", name: "Code Judger", subtitle: "程式解題與線上評測", icon: "external", accent: "224 185 128", defaultPinned: false, description: "程式解題與作業評測平台入口的示範預覽。" },
-    { id: "learning-outcomes", name: "教學品保", subtitle: "教學評量與學習成效", icon: "check", accent: "114 173 111", defaultPinned: false, description: "教學評量與學習成效入口的示範預覽。" },
-    { id: "ucan", name: "UCAN 職能", subtitle: "職能診斷與職涯探索", icon: "route", accent: "108 196 199", defaultPinned: false, description: "職能診斷與職涯探索平台入口的示範預覽。" },
-    { id: "language-center", name: "外語自學", subtitle: "外語學習資源與軟體", icon: "external", accent: "160 191 120", defaultPinned: false, description: "語言中心外語自學軟體入口的示範預覽。" },
-    { id: "campus-card", name: "IC 卡掛失", subtitle: "學生證與 IC 卡掛失", icon: "shield", accent: "199 154 244", defaultPinned: false, description: "校園 IC 卡線上掛失服務入口的示範預覽。" },
-    { id: "general-affairs", name: "總務報修", subtitle: "校園設備與場地報修", icon: "settings", accent: "108 196 199", defaultPinned: false, description: "校園設備與場地報修系統入口的示範預覽。" },
-    { id: "counseling", name: "諮商系統", subtitle: "心理諮商預約與服務", icon: "info", accent: "242 146 120", defaultPinned: false, description: "諮商預約服務入口的示範預覽。" },
-    { id: "epidemic-report", name: "自主回報", subtitle: "健康與自主回報登記", icon: "shield", accent: "117 189 178", defaultPinned: false, description: "健康與自主回報系統入口的示範預覽。" },
-    { id: "rd-service", name: "研發整合", subtitle: "研發計畫與相關服務", icon: "route", accent: "199 154 244", defaultPinned: false, description: "研發整合服務系統入口的示範預覽。" },
-    { id: "tronclass-app", name: "TronClass APP", subtitle: "行動版教學平台應用", icon: "external", accent: "114 173 111", defaultPinned: false, description: "行動版教學平台應用入口的示範預覽。" },
+    { id: "tron", name: "TronClass", subtitle: "課程、教材、作業與測驗", icon: "book-open-check", accent: "117 189 178", defaultPinned: true, demoHref: "./tronclass.html", description: "互動展示 TronClass 學習中心：待辦、課程章節、練習測驗作答與問 AI 解析。" },
+    { id: "library", name: "圖書館系統", subtitle: "館藏查詢與電子資源", icon: "library", accent: "218 184 125", defaultPinned: true, demoHref: "./library.html", description: "互動展示圖書館中心：全館館藏、標籤篩選、書目詳情、個人清單與電子資料庫。" },
+    { id: "code-judger", name: "Code Judger", subtitle: "程式解題與線上評測", icon: "code-2", accent: "224 185 128", defaultPinned: false, description: "程式解題與作業評測平台入口的示範預覽。" },
+    { id: "learning-outcomes", name: "教學品保", subtitle: "教學評量與學習成效", icon: "bar-chart-3", accent: "114 173 111", defaultPinned: false, description: "教學評量與學習成效入口的示範預覽。" },
+    { id: "ucan", name: "UCAN 職能", subtitle: "職能診斷與職涯探索", icon: "compass", accent: "108 196 199", defaultPinned: false, description: "職能診斷與職涯探索平台入口的示範預覽。" },
+    { id: "language-center", name: "外語自學", subtitle: "外語學習資源與軟體", icon: "languages", accent: "160 191 120", defaultPinned: false, description: "語言中心外語自學軟體入口的示範預覽。" },
+    { id: "campus-card", name: "IC 卡掛失", subtitle: "學生證與 IC 卡掛失", icon: "credit-card", accent: "199 154 244", defaultPinned: false, description: "校園 IC 卡線上掛失服務入口的示範預覽。" },
+    { id: "general-affairs", name: "總務報修", subtitle: "校園設備與場地報修", icon: "wrench", accent: "108 196 199", defaultPinned: false, description: "校園設備與場地報修系統入口的示範預覽。" },
+    { id: "counseling", name: "諮商系統", subtitle: "心理諮商預約與服務", icon: "message-circle-heart", accent: "242 146 120", defaultPinned: false, description: "諮商預約服務入口的示範預覽。" },
+    { id: "epidemic-report", name: "自主回報", subtitle: "健康與自主回報登記", icon: "heart-pulse", accent: "117 189 178", defaultPinned: false, description: "健康與自主回報系統入口的示範預覽。" },
+    { id: "rd-service", name: "研發整合", subtitle: "研發計畫與相關服務", icon: "flask-conical", accent: "199 154 244", defaultPinned: false, description: "研發整合服務系統入口的示範預覽。" },
+    { id: "tronclass-app", name: "TronClass APP", subtitle: "行動版教學平台應用", icon: "smartphone", accent: "114 173 111", defaultPinned: false, description: "行動版教學平台應用入口的示範預覽。" },
   ]);
   const SERVICES = Object.freeze(
     Object.fromEntries(DEMO_SERVICE_LIST.map((item) => [item.id, item])),
@@ -118,16 +118,7 @@
     catch { /* Private browsing may disable storage; session still works. */ }
   }
 
-  const svg = (name) => {
-    const namespace = "http://www.w3.org/2000/svg";
-    const element = document.createElementNS(namespace, "svg");
-    element.classList.add("icon");
-    element.setAttribute("aria-hidden", "true");
-    const use = document.createElementNS(namespace, "use");
-    use.setAttribute("href", "#i-" + name);
-    element.append(use);
-    return element;
-  };
+  const svg = (name) => window.NutcIcons.create(name, "icon");
 
   let toastTimer;
   function toast(text) {
@@ -528,7 +519,7 @@
     copy.append(title, sub);
     const arrow = document.createElement("span");
     arrow.className = "module-arrow";
-    arrow.append(svg("arrow"));
+    arrow.append(svg("arrow-right"));
     card.append(icon, copy, arrow);
 
     if (!demoModulesExpanded) return card;

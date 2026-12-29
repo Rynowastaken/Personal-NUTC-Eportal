@@ -61,7 +61,8 @@ test("the AIS page follows the dashboard theme and sanitizes announcement HTML",
   const css = await read("../public/ais.css");
   assert.match(html, /<script src="\/theme-defaults\.js\?v=\d+"><\/script>/);
   assert.match(html, /<script src="\/theme\.js\?v=\d+"><\/script>\s*<script src="\/ais\.js"><\/script>/);
-  assert.doesNotMatch(html, /portalBackdrop/);
+  assert.match(html, /id="portalBackdrop"/);
+  assert.match(html, /href="\/hub-glass\.css"/);
   assert.match(page, /window\.NutcTheme\?\.init\?\.\(\)/);
   assert.doesNotMatch(css, /--primary: #/);
   assert.match(page, /function richText\(html\)/);

@@ -261,7 +261,7 @@ function showError(rawMessage, rawCode = "", meta = {}) {
     launchSpinner.querySelector("svg")?.classList.remove("animate-spin");
     launchSpinner.querySelector("svg:not(.launch-failed-icon)")?.classList.add("hidden");
     launchSpinner.querySelector(".launch-failed-icon")?.classList.remove("hidden");
-    launchSpinner.classList.add("border-[#f07178]/30", "bg-[#f07178]/[.10]", "text-[#f4a0a5]");
+    launchSpinner.classList.add("danger");
     launchStage.textContent = "錯誤";
     launchStage.classList.remove("text-[var(--accent)]");
     launchStage.classList.add("text-[#f4a0a5]");
@@ -361,7 +361,7 @@ async function startLaunch() {
   launchStage.classList.add("text-[var(--accent)]");
   launchSpinner.querySelector(".launch-failed-icon")?.classList.add("hidden");
   launchSpinner.querySelector("svg:not(.launch-failed-icon)")?.classList.remove("hidden");
-  launchSpinner.classList.remove("border-[#f07178]/30", "bg-[#f07178]/[.10]", "text-[#f4a0a5]");
+  launchSpinner.classList.remove("danger");
   launchSpinner.querySelector("svg")?.classList.add("animate-spin");
   launchTarget.textContent = "";
   startElapsedClock();
@@ -426,9 +426,10 @@ window.addEventListener("pagehide", () => {
   stopElapsedClock();
 });
 
+window.NutcIcons.render();
+
 (async () => {
   await window.NutcTheme.init();
-  window.lucide?.createIcons?.();
   void motion?.enter?.(document.querySelector("main > section"), {
     duration: 300,
     y: 10,

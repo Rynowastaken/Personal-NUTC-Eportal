@@ -165,35 +165,7 @@
     );
   }
 
-  const ICONS = {
-    ...NutcHub.ICONS,
-    door: '<path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/>',
-    database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
-    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
-    check: '<polyline points="20 6 9 17 4 12"/>',
-    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-    compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
-    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
-    heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
-    spark: '<path d="M12 2.5v19M3.77 7.25l16.46 9.5M20.23 7.25l-16.46 9.5"/>',
-  };
-
-  const iconTemplates = new Map();
-  function icon(name, cls = "i") {
-    const key = ICONS[name] ? name : "book";
-    let tpl = iconTemplates.get(key);
-    if (!tpl) {
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      svg.setAttribute("aria-hidden", "true");
-      svg.innerHTML = ICONS[name] || ICONS.book;
-      tpl = svg;
-      iconTemplates.set(key, tpl);
-    }
-    const node = tpl.cloneNode(true);
-    node.setAttribute("class", cls);
-    return node;
-  }
+  const { icon } = NutcHub;
 
   // ---------------------------------------------------------------------------
   // API Client + State
@@ -2064,6 +2036,7 @@
       h(
         "div",
         { class: "bar-in" },
+        h("a", { class: "bar-home", href: DEMO ? DEMO.homeHref : "/", "aria-label": "回到 Portal", title: "回到 Portal" }, icon("home")),
         h(
           "a",
           { class: "brand", href: hrefFor("home") },
@@ -2117,9 +2090,9 @@
           local
             ? { class: "service", href: hrefFor(key) }
             : { class: "service", href: `${BASE}/open/${key}`, target: "_blank", rel: "noopener" },
-          h("div", { class: "service-icon" }, icon(ic)),
-          h("div", { class: "service-title" }, title),
-          h("div", { class: "service-foot" }, icon(local ? "right" : "external"), sub),
+          h("span", { class: "service-icon" }, icon(ic)),
+          h("span", { class: "service-text" }, h("span", { class: "service-title" }, title), h("span", { class: "service-sub" }, sub)),
+          h("span", { class: "service-go" }, icon(local ? "right" : "external")),
         );
       }),
     );
@@ -2404,7 +2377,7 @@
               "h2",
               null,
               "我的清單",
-              h("span", { class: "count" }, `(${state.favorites.length})`),
+              h("span", { class: "count" }, `${state.favorites.length}`),
             ),
             h("a", { class: "meta", href: routeUrl("favorites") }, "查看全部"),
           ),
@@ -3094,7 +3067,7 @@
             "h2",
             null,
             headingText,
-            h("span", { id: "catalogTotalCount", class: "count" }, `(${formatNumber(data.totalResults)})`),
+            h("span", { id: "catalogTotalCount", class: "count" }, `${formatNumber(data.totalResults)}`),
           ),
           h(
             "div",
@@ -3515,7 +3488,7 @@
       h(
         "div",
         { class: "section-head" },
-        h("h2", null, title, error ? null : h("span", { class: "count" }, `(${items.length})`)),
+        h("h2", null, title, error ? null : h("span", { class: "count" }, `${items.length}`)),
         action,
       ),
       error
@@ -3962,7 +3935,7 @@
         h("div", { class: "section-head" }, h("h2", null, "在學校系統辦理")),
         renderServiceGrid([
           ["account", "館藏系統帳號", "歷史紀錄與個人設定", "book"],
-          ["patron-rights", "讀者權益聲明", "首次使用前確認", "check"],
+          ["patron-rights", "讀者權益聲明", "首次使用前確認", "shield"],
         ]),
       ),
       ready
@@ -4662,7 +4635,7 @@
           h(
             "div",
             { class: "section-head" },
-            h("h2", null, "電子資料庫", state.dbData ? h("span", { class: "count" }, `(${state.dbData.count})`) : null),
+            h("h2", null, "電子資料庫", state.dbData ? h("span", { class: "count" }, `${state.dbData.count}`) : null),
           ),
           h(
             "div",
@@ -4680,27 +4653,26 @@
                         { class: "db-title", href: db.openPath, target: "_blank", rel: "noopener" },
                         db.name,
                       ),
-                      db.publisher ? h("span", { class: "meta" }, db.publisher) : null,
-                    ),
-                    db.description ? h("div", { class: "db-desc" }, db.description) : null,
-                    h(
-                      "div",
-                      { class: "db-actions" },
                       h(
-                        "a",
-                        { class: "btn small", href: db.openPath, target: "_blank", rel: "noopener" },
-                        icon("external"),
-                        "開啟資料庫",
-                      ),
-                      db.guides.map((guide) =>
+                        "div",
+                        { class: "db-actions" },
+                        db.guides.map((guide) =>
+                          h(
+                            "a",
+                            { class: "btn small ghost", href: guide.url, target: "_blank", rel: "noopener" },
+                            guide.label,
+                          ),
+                        ),
                         h(
                           "a",
-                          { class: "btn small ghost", href: guide.url, target: "_blank", rel: "noopener" },
-                          icon("file"),
-                          guide.label,
+                          { class: "btn small", href: db.openPath, target: "_blank", rel: "noopener", "aria-label": `開啟 ${db.name}` },
+                          icon("external"),
+                          h("span", { class: "db-open-label" }, "開啟"),
                         ),
                       ),
                     ),
+                    db.description ? h("div", { class: "db-desc" }, db.description) : null,
+                    db.publisher ? h("div", { class: "meta" }, db.publisher) : null,
                   ),
                 )
               : h("div", { class: "empty" }, icon("database"), h("strong", null, "無符合條件的資料庫")),
@@ -4761,7 +4733,7 @@
         ["ejournals", "電子期刊", "館藏系統期刊檢索", "database"],
         ["summon", "電子資源探索 (Summon)", "跨庫探索檢索", "compass"],
         ["recommend", "書刊推薦", "館藏系統採購推薦", "book"],
-        ["patron-rights", "讀者權益聲明", "Microsoft 365 登入", "check"],
+        ["patron-rights", "讀者權益聲明", "Microsoft 365 登入", "shield"],
       ]),
     );
 

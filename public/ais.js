@@ -85,25 +85,7 @@
 
   const { h } = NutcHub;
 
-  // Lucide icon paths (ISC licence), drawn at one stroke weight.
-  const ICONS = {
-    ...NutcHub.ICONS,
-    chart: '<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>',
-    bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
-    clipboard: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
-    award: '<path d="m15.477 12.89 1.515 8.526a.5.5 0 0 1-.81.47l-3.58-2.687a1 1 0 0 0-1.197 0l-3.586 2.686a.5.5 0 0 1-.81-.469l1.514-8.526"/><circle cx="12" cy="8" r="6"/>',
-    "graduation-cap": '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.59 9.084a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
-    "map-pin": '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
-    phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
-    mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
-    id: '<rect width="20" height="16" x="2" y="4" rx="2"/><circle cx="8" cy="10" r="2"/><path d="M6 16c0-1.1.9-2 2-2h.5a2 2 0 0 1 2 2"/><path d="M14 9h4"/><path d="M14 13h4"/>',
-    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-    down: '<path d="m6 9 6 6 6-6"/>',
-    check: '<path d="M20 6 9 17l-5-5"/>',
-    spark: '<path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7"/>',
-  };
-
-  const icon = NutcHub.createIconFactory(ICONS, "file");
+  const { icon } = NutcHub;
 
   function spark() {
     const svg = icon("spark");
@@ -239,49 +221,46 @@
     return match ? Number(match[1]) * 60 + Number(match[2]) : null;
   }
 
-  function todayClasses(schedule) {
-    if (!schedule?.periods) return [];
-    const day = todayIndex();
-    const now = nowMinutes();
-    const classes = [];
-    for (const period of schedule.periods) {
+  // One entry per class: periods in a row with the same course and room merge.
+  function dayBlocks(periods, day) {
+    const blocks = [];
+    (periods || []).forEach((period, row) => {
       const course = period.days?.[day];
-      if (!course?.name) continue;
+      if (!course?.name) return;
       const [startText, endText] = String(period.time || "").split("~");
-      const start = parseClock(startText);
-      const end = parseClock(endText);
-      classes.push({
-        slot: period.slot,
-        time: period.time,
-        startText,
-        endText,
-        start,
-        end,
-        course,
-        current: start != null && end != null && now >= start && now <= end,
-      });
-    }
-    return classes;
+      const last = blocks[blocks.length - 1];
+      if (
+        last &&
+        last.row + last.slots.length === row &&
+        last.course.name === course.name &&
+        (last.course.room || "") === (course.room || "")
+      ) {
+        last.slots.push(period.slot);
+        last.endText = endText;
+        last.end = parseClock(endText);
+      } else {
+        blocks.push({ row, course, slots: [period.slot], startText, endText, start: parseClock(startText), end: parseClock(endText) });
+      }
+    });
+    return blocks;
   }
 
+  // Today's classes, each marked "past", "now", "next" (only the first) or "".
   function todayBlocks(schedule) {
-    const blocks = [];
-    for (const item of todayClasses(schedule)) {
-      const last = blocks[blocks.length - 1];
-      const sameCourse =
-        last &&
-        last.course.name === item.course.name &&
-        (last.course.room || "") === (item.course.room || "");
-      if (sameCourse) {
-        last.slots.push(item.slot);
-        last.endText = item.endText;
-        last.end = item.end;
-        last.current = last.current || item.current;
-      } else {
-        blocks.push({ ...item, slots: [item.slot] });
+    const now = nowMinutes();
+    let nextFound = false;
+    return dayBlocks(schedule?.periods, todayIndex()).map((block) => {
+      let state = "";
+      if (block.start != null && block.end != null) {
+        if (now > block.end) state = "past";
+        else if (now >= block.start) state = "now";
+        else if (!nextFound) {
+          state = "next";
+          nextFound = true;
+        }
       }
-    }
-    return blocks;
+      return { ...block, state };
+    });
   }
 
   function blockLabel(block) {
@@ -412,6 +391,7 @@
       h(
         "div",
         { class: "bar-in" },
+        h("a", { class: "bar-home", href: DEMO ? DEMO.homeHref : "/", "aria-label": "回到 Portal", title: "回到 Portal" }, icon("home")),
         h(
           "a",
           { class: "brand", href: hrefFor("home"), "aria-label": "學生管理首頁" },
@@ -516,10 +496,10 @@
     );
   }
 
-  function statCard({ label, value, unit, sub, iconName }) {
+  function statCard({ label, value, unit, sub, iconName, href }) {
     return h(
-      "div",
-      { class: "stat" },
+      href ? "a" : "div",
+      { class: "stat", href },
       h("div", { class: "stat-top" }, h("span", null, label), icon(iconName)),
       h("div", { class: "stat-value num" }, value, unit ? h("small", null, unit) : null),
       h("div", { class: "stat-sub" }, sub || ""),
@@ -612,10 +592,10 @@
   }
 
   function overviewStats(data) {
-    const periods = todayClasses(data.schedule);
     const blocks = todayBlocks(data.schedule);
-    const current = periods.find((item) => item.current);
-    const next = current || periods.find((item) => item.start != null && item.start > nowMinutes());
+    const periods = blocks.flatMap((block) => block.slots);
+    const current = blocks.find((block) => block.state === "now");
+    const next = current || blocks.find((block) => block.state === "next");
     const progress = data.progress;
     const requirements = progress?.requirements || {};
     const earned = progress?.earned || {};
@@ -639,6 +619,7 @@
             ? `共 ${periods.length} 節，已結束`
             : "今天沒有課",
         iconName: "calendar",
+        href: hrefFor("schedule"),
       }),
       statCard({
         label: "畢業學分",
@@ -646,6 +627,7 @@
         unit: `/ ${numberOrDash(requirements.requiredCredits)}`,
         sub: `預期可修 ${numberOrDash(expected.requiredCredits)} 學分`,
         iconName: "graduation-cap",
+        href: hrefFor("grades"),
       }),
       statCard({
         label: "缺曠",
@@ -653,18 +635,22 @@
         unit: "曠課",
         sub: `遲到 ${numberOrDash(summary.late)} · 請假 ${numberOrDash(summary.leaveTotal)}`,
         iconName: "clipboard",
+        href: hrefFor("absences"),
       }),
       statCard({
         label: "學期平均",
         value: average > 0 ? average.toFixed(1).replace(/\.0$/, "") : "—",
         sub: grades?.rows?.length ? `班級排名 ${numberOrDash(grades.summary?.rank)}` : "尚未公布成績",
         iconName: "chart",
+        href: hrefFor("grades"),
       }),
     );
   }
 
   function todaySection(data) {
     const blocks = todayBlocks(data.schedule);
+    // The one solid block on the page: the class to be in now, or go to next.
+    const lead = blocks.find((block) => block.state === "now") || blocks.find((block) => block.state === "next");
     let content;
     if (!data.schedule) {
       content = h(
@@ -688,7 +674,8 @@
           h(
             "button",
             {
-              class: `row${item.current ? " today-row current" : ""}`,
+              class: `row today-row${item === lead ? " lead" : ""}`,
+              "data-state": item.state || null,
               type: "button",
               onclick: () => openCourseDialog(item.course, data),
             },
@@ -702,9 +689,9 @@
               "span",
               { style: "min-width:0" },
               h("div", { class: "row-title" }, item.course.name),
-              h("div", { class: "row-sub" }, [item.course.teacher, item.course.room].filter(Boolean).join(" · ") || "—"),
+              h("div", { class: "row-sub" }, [item.course.room, item.course.teacher].filter(Boolean).join(" · ") || "—"),
             ),
-            h("span", { class: "row-end" }, item.current ? chip("現在", "accent") : chip(blockLabel(item))),
+            h("span", { class: "row-end" }, item === lead ? chip(item.state === "now" ? "現在" : "下一堂") : null, chip(blockLabel(item))),
           ),
         ),
       );
@@ -725,7 +712,6 @@
     return h(
       "button",
       { class: "row", type: "button", onclick: () => openAnnouncement(item.id) },
-      h("span", { class: "row-icon accent" }, icon("bell")),
       h(
         "span",
         { style: "min-width:0" },
@@ -733,8 +719,8 @@
         h(
           "div",
           { class: "announce-meta" },
-          item.unit ? chip(item.unit, "accent") : null,
-          types.map((type) => chip(type)),
+          item.unit ? h("b", null, item.unit) : null,
+          types.map((type) => h("span", null, type)),
         ),
       ),
       h("span", { class: "row-end" }, compact ? null : h("span", { class: "chev" }, icon("right"))),
@@ -810,7 +796,7 @@
               { class: "bar-track", role: "img", "aria-label": `${label} ${pct}%` },
               h("span", { class: `bar-fill${tone ? ` ${tone}` : ""}`, style: `width:${pct}%` }),
             ),
-            h("div", { class: "meta", style: "margin-top:5px;font-size:11.5px" }, `預期 ${numberOrDash(expectedValue)} 學分`),
+            h("div", { class: "meta", style: "margin-top:5px;font-size:12.5px" }, `預期 ${numberOrDash(expectedValue)} 學分`),
           );
         }),
       ),
@@ -830,33 +816,6 @@
     );
   }
 
-  function quickLinks() {
-    const items = [
-      ["schedule", "課表", "這一週的教室與時間", "calendar"],
-      ["grades", "成績", "分數、學分與排名", "chart"],
-      ["absences", "缺曠", "曠課、遲到與請假", "clipboard"],
-      ["announcements", "公告", "學校與系辦的最新消息", "bell"],
-      ["profile", "個人資料", "學籍與聯絡資訊", "user"],
-      ["services", "更多服務", "抵免、申請、社團與健康", "grid"],
-    ];
-    return section(
-      "快速前往",
-      h(
-        "div",
-        { class: "quick-grid" },
-        items.map(([name, title, sub, iconName]) =>
-          h(
-            "a",
-            { class: "quick", href: hrefFor(name) },
-            h("span", { class: "quick-icon" }, icon(iconName)),
-            h("span", { style: "min-width:0" }, h("div", { class: "quick-title" }, title), h("div", { class: "quick-sub" }, sub)),
-            h("span", { class: "chev" }, icon("right")),
-          ),
-        ),
-      ),
-    );
-  }
-
   async function viewHome() {
     setTitle("總覽");
     const data = await loadOverview();
@@ -865,9 +824,12 @@
     return [
       heroFor(data),
       overviewStats(data),
-      h("div", { class: "home-grid" }, todaySection(data), announcementsSection(data)),
-      progressSection(data.progress, { id: "progress" }),
-      quickLinks(),
+      h(
+        "div",
+        { class: "home-grid" },
+        h("div", null, todaySection(data), progressSection(data.progress, { id: "progress" })),
+        announcementsSection(data),
+      ),
     ];
   }
 
@@ -887,53 +849,42 @@
     const lastPeriod = Math.max(8, (used[used.length - 1]?.index ?? 7) + 1);
     const shown = periods.slice(0, lastPeriod);
 
-    const grid = h("div", {
-      class: "week",
-      style: `grid-template-columns:74px repeat(${activeDays.length},minmax(112px,1fr));min-width:${74 + activeDays.length * 112}px`,
-    });
-    grid.append(h("div", { class: "week-head corner" }, "節次"));
-    for (const day of activeDays) {
-      grid.append(h("div", { class: `week-head${day === today ? " today" : ""}` }, dayLabels[day]));
-    }
-
-    const sameCourse = (a, b) => Boolean(a?.name) && a?.name === b?.name && a?.room === b?.room;
-
-    shown.forEach((period, rowIndex) => {
+    const grid = h("div", { class: "week", style: `--days:${activeDays.length}` });
+    const at = (row, column, span = 1) => `grid-area:${row} / ${column} / span ${span}`;
+    grid.append(h("div", { class: "week-head corner", style: at(1, 1) }, "節次"));
+    shown.forEach((period, row) => {
+      const [start, end] = String(period.time || "").split("~");
       grid.append(
-        h(
-          "div",
-          { class: "week-time" },
-          h("b", null, period.slot),
-          h("span", null, String(period.time || "").split("~")[0]),
-          h("span", null, String(period.time || "").split("~")[1]),
-        ),
+        h("div", { class: "week-time", style: at(row + 2, 1) }, h("b", null, period.slot), h("span", null, start), h("span", { class: "week-end" }, end)),
       );
+    });
 
-      for (const day of activeDays) {
-        const course = period.days?.[day];
-        const cell = h("div", { class: `week-cell${day === today ? " today" : ""}` });
-        if (course?.name) {
-          const before = shown[rowIndex - 1]?.days?.[day];
-          const after = shown[rowIndex + 1]?.days?.[day];
-          const first = !sameCourse(before, course);
-          const last = !sameCourse(after, course);
-          const span = first && !last ? " span-start" : !first && !last ? " span-mid" : !first && last ? " span-end" : "";
-          cell.append(
-            h(
-              "button",
-              {
-                class: `course-block${span}`,
-                type: "button",
-                style: courseTone(course.name),
-                title: `${course.name}${course.room ? ` · ${course.room}` : ""}`,
-                onclick: () => openCourseDialog(course, data),
-              },
-              h("span", { class: "course-name" }, course.name),
-              h("span", { class: "course-meta" }, [course.room, course.teacher].filter(Boolean).join(" · ")),
-            ),
-          );
-        }
-        grid.append(cell);
+    activeDays.forEach((day, index) => {
+      const column = index + 2;
+      const isToday = day === today;
+      grid.append(h("div", { class: `week-head${isToday ? " today" : ""}`, style: at(1, column) }, dayLabels[day]));
+      shown.forEach((_, row) => {
+        grid.append(h("div", { class: `week-cell${isToday ? " today" : ""}`, style: at(row + 2, column), "aria-hidden": "true" }));
+      });
+      for (const block of isToday ? todayBlocks({ periods: shown }) : dayBlocks(shown, day)) {
+        const { course } = block;
+        grid.append(
+          h(
+            "button",
+            {
+              class: "course-block",
+              type: "button",
+              "data-state": block.state || null,
+              style: `${courseTone(course.name)};${at(block.row + 2, column, block.slots.length)}`,
+              title: `${course.name}${course.room ? ` · ${course.room}` : ""}`,
+              "aria-label": [`${dayLabels[day]}${blockLabel(block)}`, course.name, course.room, course.teacher].filter(Boolean).join("，"),
+              onclick: () => openCourseDialog(course, data),
+            },
+            h("span", { class: "course-name" }, course.name),
+            course.room ? h("span", { class: "course-room" }, course.room) : null,
+            course.teacher ? h("span", { class: "course-meta" }, course.teacher) : null,
+          ),
+        );
       }
     });
 
@@ -941,7 +892,7 @@
       "div",
       { class: "week-wrap" },
       h("div", { class: "week-scroll" }, grid),
-      h("div", { class: "week-hint" }, "左右滑動查看整週課表"),
+      activeDays.length > 5 ? h("div", { class: "week-hint" }, "左右滑動查看整週課表") : null,
     );
   }
 
@@ -967,10 +918,9 @@
             "div",
             { class: "course-card-top" },
             h("span", { class: "course-card-name" }, course.name),
-            course.credits ? chip(`${course.credits} 學分`) : null,
+            chip([course.required && (course.required === "必" ? "必修" : "選修"), course.credits && `${course.credits} 學分`].filter(Boolean).join(" · ") || "課程"),
           ),
           h("div", { class: "course-card-meta" }, [course.teacher, course.timeRoom].filter(Boolean).join(" · ") || "—"),
-          course.required ? h("div", { class: "meta", style: "font-size:12px" }, course.required === "必" ? "必修" : "選修") : null,
         ),
       ),
     );
@@ -1543,7 +1493,7 @@
             h(
               "div",
               { class: "row" },
-              h("span", { class: "row-icon danger" }, icon("clipboard")),
+              h("span", { class: `row-icon ${/曠課|扣考/.test(item.status) ? "danger" : ""}` }, icon("clipboard")),
               h(
                 "span",
                 { style: "min-width:0" },
@@ -1647,8 +1597,7 @@
     void load(announcementPage);
     return [
       pageHead("公告", ["學校與系辦的最新消息", countEl]),
-      listBox,
-      pagerBox,
+      h("div", { class: "section" }, listBox, pagerBox),
     ];
   }
 
@@ -1759,18 +1708,23 @@
         pageHead("個人資料", ["隱私模式已開啟"]),
         h(
           "div",
-          { class: "notice" },
-          icon("eye-off"),
-          h("span", null, "個人資料已隱藏。需要查看時再顯示。"),
-        ),
-        h(
-          "div",
-          { class: "actions" },
+          { class: "list section" },
           h(
-            "button",
-            { class: "btn primary", type: "button", onclick: () => setPrivacyHidden(false) },
-            icon("eye"),
-            "顯示個人資料",
+            "div",
+            { class: "empty" },
+            icon("eye-off"),
+            h("strong", null, "個人資料已隱藏"),
+            "需要查看學籍與聯絡資訊時再顯示。",
+            h(
+              "div",
+              { class: "actions" },
+              h(
+                "button",
+                { class: "btn primary", type: "button", onclick: () => setPrivacyHidden(false) },
+                icon("eye"),
+                "顯示個人資料",
+              ),
+            ),
           ),
         ),
       ];
@@ -1780,7 +1734,7 @@
       pageHead("個人資料", [profile.division, profile.className, data.progress?.program]),
       h(
         "div",
-        { class: "profile-card" },
+        { class: "profile-card section" },
         h("div", { class: "profile-avatar" }, String(profile.name || "?").slice(0, 1)),
         h(
           "div",
@@ -1814,15 +1768,15 @@
 
   const SERVICES = [
     ["選課系統", "課程預選、加退選與選課結果", "/student/selection/pre_selection.aspx", "list"],
-    ["通識與運動調查", "通識課程與運動項目意願調查", "/student/selection/common_course.aspx", "search"],
+    ["通識與運動調查", "通識課程與運動項目意願調查", "/student/selection/common_course.aspx", "compass"],
     ["班級資訊", "班級課表與班級相關資訊", "/student/my_class/schedule_class.aspx", "users"],
     ["課程抵免", "抵免與免修申請紀錄", "/student/transfer/transfer_list.aspx", "book"],
     ["各項申請", "假單、失物協尋、兵役與申請進度", "/student/apps/online_application.aspx", "clipboard"],
     ["獎懲查詢", "獎懲紀錄與操行相關資訊", "/student/discipline/rp_list.aspx", "award"],
     ["工讀賃居", "住宿、工讀與緊急聯絡資訊", "/student/personal_info.aspx", "home"],
-    ["健康管理", "衛生保健、諮商與自主管理", "/student/health/index.aspx", "shield"],
+    ["健康管理", "衛生保健、諮商與自主管理", "/student/health/index.aspx", "pulse"],
     ["社團資訊", "全校社團、我的社團與活動", "/student/stu_club/club_list.aspx", "users"],
-    ["問卷調查", "學校問卷與學習適應調查", "/student/ir/ex_questionnaire.aspx", "list"],
+    ["問卷調查", "學校問卷與學習適應調查", "/student/ir/ex_questionnaire.aspx", "clipboard-check"],
     ["獎助生", "獎助生與兼任助理聘僱紀錄", "/student/apps/stu_pt_list.aspx", "graduation-cap"],
     ["外部連結", "WebMail、教學資源與其他服務", "/student/apps/ex_services.aspx", "external"],
   ];
@@ -1901,9 +1855,10 @@
     setTitle("服務");
     renderMenu();
     return [
-      pageHead("服務", ["抵免、申請、社團與其他學生服務"]),
-      section(
-        "更多 AIS 功能",
+      pageHead("服務", ["抵免、申請、社團與其他學生服務", "點選後在 AIS 開啟"]),
+      h(
+        "div",
+        { class: "section" },
         h(
           "div",
           { class: "service-grid" },
@@ -1917,9 +1872,8 @@
                 onclick: (event) => openAisPage(event, path),
               },
               h("span", { class: "service-icon" }, icon(iconName)),
-              h("span", { class: "service-title" }, title),
-              h("span", { class: "service-sub" }, sub),
-              h("span", { class: "service-foot" }, "在 AIS 開啟", icon("external")),
+              h("span", { class: "service-text" }, h("span", { class: "service-title" }, title), h("span", { class: "service-sub" }, sub)),
+              h("span", { class: "service-go" }, icon("external")),
             ),
           ),
         ),

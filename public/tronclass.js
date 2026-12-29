@@ -96,8 +96,8 @@
   /* --primary, --primary-soft, --primary-ring, --accent, --foreground, --muted,
      --faint, --danger and --control-* come from the dashboard theme (theme.js),
      so this page takes the colours of the user's background like the dashboard.
-     The background image itself stays on the dashboard; the page and panels
-     are tinted with the palette's dark colour (--secondary) instead. */
+     hub-glass.css adds the photo and frosted panels; menus and dialogs keep
+     the solid tint of the palette's dark colour (--secondary). */
   --bg: color-mix(in srgb, var(--secondary) 34%, #0c0a0e);
   --surface: color-mix(in srgb, var(--secondary) 44%, #141117);
   --raised: color-mix(in srgb, var(--secondary) 54%, #1a161d);
@@ -137,7 +137,6 @@ a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm); }
 .num { font-variant-numeric: tabular-nums; }
-svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Top bar */
 .bar {
@@ -211,16 +210,13 @@ h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; letter-spacing: -.01em
 a.row:hover, button.row:hover { background: rgba(255,255,255,.035); }
 button.row { width: 100%; border: 0; border-top: 1px solid var(--edge); background: none; text-align: left; cursor: pointer; }
 button.row:first-child { border-top: 0; }
-.row-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--radius); background: rgba(255,255,255,.05); color: var(--soft); }
-.row-icon.exam { background: var(--primary-soft); color: var(--primary); }
-.row-icon.homework { background: var(--honey-soft); color: var(--honey); }
 .row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-sub { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-end { display: flex; align-items: center; gap: 10px; color: var(--faint); white-space: nowrap; flex-shrink: 0; }
 .row-end .chev { opacity: .6; }
 
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: rgba(255,255,255,.06); color: var(--muted); white-space: nowrap; }
-.chip.urgent { background: var(--danger-soft); color: var(--danger); }
+.chip.urgent { background: var(--danger-soft); color: color-mix(in srgb, var(--danger) 65%, #fff); }
 .chip.soon { background: var(--honey-soft); color: var(--honey); }
 .chip.done { background: var(--success-soft); color: var(--success); }
 .chip.accent { background: var(--primary-soft); color: var(--primary); }
@@ -231,14 +227,19 @@ button.row:first-child { border-top: 0; }
 .status.part { border-color: var(--honey); background: conic-gradient(var(--honey) 0 50%, transparent 50% 100%); }
 
 /* Course tiles */
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+@media (max-width: 640px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tile { min-height: 104px; padding: 12px; }
+  .tile .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .tile {
   display: flex; flex-direction: column; gap: 4px; min-height: 112px; padding: 16px;
   border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface);
   transition: background .15s, border-color .15s, transform .2s var(--ease);
 }
 .tile:hover { background: var(--raised); border-color: var(--edge-strong); transform: translateY(-2px); }
-.tile-name { font-size: 17px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; }
+.tile-name { font-size: 16px; font-weight: 500; letter-spacing: -.01em; line-height: 1.35; }
 .tile-foot { margin-top: auto; padding-top: 14px; display: flex; align-items: center; gap: 10px; }
 .bar-track { display: block; flex: 1; height: 4px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
 .bar-fill { display: block; height: 100%; border-radius: 99px; background: var(--primary); }
@@ -305,7 +306,7 @@ button.row:first-child { border-top: 0; }
 .loading { height: 2px; margin: -32px -16px 30px; background: linear-gradient(90deg, transparent, var(--primary), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: load 1s linear infinite; }
 @keyframes load { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 .error { max-width: 520px; margin: 48px auto; padding: 24px; text-align: center; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface); }
-.error .i { width: 28px; height: 28px; color: var(--danger); }
+.error > .i { width: 28px; height: 28px; color: var(--danger); }
 .error h1 { font-size: 22px; margin: 10px 0 6px; }
 .error p { margin: 0 0 18px; color: var(--muted); }
 .error .actions { justify-content: center; margin-top: 0; }
@@ -403,13 +404,13 @@ button.row:first-child { border-top: 0; }
   display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
   border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap;
 }
-.review-flag.chosen { background: var(--primary-soft); color: var(--primary); }
+.review-flag.chosen { background: var(--primary-soft); color: color-mix(in srgb, var(--primary) 70%, #fff); }
 .review-flag.correct { background: var(--success-soft); color: var(--success); }
 .review-answers { display: grid; gap: 10px; margin-top: 16px; }
 .review-answer { padding: 12px 14px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--sunken); }
 .review-answer-label { margin-bottom: 6px; color: var(--faint); font-size: 11.5px; font-weight: 700; letter-spacing: .04em; }
 .review-text { color: var(--text); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.review-explain { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--edge); border-left: 3px solid var(--primary-ring); border-radius: var(--radius); background: var(--raised); }
+.review-explain { margin-top: 16px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: var(--radius); background: rgba(255,255,255,.07); }
 .review-explain .prose { max-width: none; }
 .review-explain .prose p:last-child { margin-bottom: 0; }
 .review-missing { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; color: var(--faint); font-size: 13px; }
@@ -424,7 +425,7 @@ button.row:first-child { border-top: 0; }
 .qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 8px; }
 .qjump {
   display: grid; place-items: center; min-width: 36px; height: 36px; padding: 3px 0 0;
-  border: 1px solid var(--edge); border-radius: var(--radius-sm); background: var(--raised);
+  border: 1px solid var(--edge); border-radius: var(--radius-sm); background: rgba(255,255,255,.08);
   color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
   transition: background .15s, border-color .15s, color .15s;
 }
@@ -434,7 +435,7 @@ button.row:first-child { border-top: 0; }
 .qjump[data-unsupported="true"] { border-style: dashed; }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; color: var(--faint); font-size: 12px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
-.legend i { width: 9px; height: 9px; border-radius: 3px; border: 1px solid var(--edge-strong); background: var(--raised); }
+.legend i { width: 9px; height: 9px; border-radius: 3px; border: 1px solid var(--edge-strong); background: rgba(255,255,255,.08); }
 .legend i.now { background: var(--primary); border-color: var(--primary); }
 .legend i.done { background: var(--primary-soft); border-color: var(--primary-ring); }
 
@@ -683,7 +684,8 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
   const style = document.createElement("style");
   style.id = STYLE_ID;
   style.textContent = CSS;
-  document.head.append(style);
+  // First, so the shared hub-glass.css still has the last word.
+  document.head.prepend(style);
 
   // ---------------------------------------------------------------------------
   // Small DOM helpers
@@ -696,22 +698,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
     return NutcHub.h(tag, attrs, ...children);
   }
 
-  // Lucide icon paths (ISC licence), drawn at one stroke weight.
-  const ICONS = {
-    ...NutcHub.ICONS,
-    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-    play: '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>',
-    homework: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
-    exam: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>',
-    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
-    check: '<path d="M20 6 9 17l-5-5"/>',
-    logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
-    arrow: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
-    sparkles: '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>',
-    clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
-  };
-
-  const icon = NutcHub.createIconFactory(ICONS, "file");
+  const { icon } = NutcHub;
 
   const sharedHtmlParser = new DOMParser();
 
@@ -2094,6 +2081,7 @@ html.modal-open body { padding-right: var(--scroll-lock, 0px); }
       h(
         "div",
         { class: "bar-in" },
+        h("a", { class: "bar-home", href: DEMO ? DEMO.homeHref : "/", "aria-label": "回到 Portal", title: "回到 Portal" }, icon("home")),
         h("a", { class: "brand", href: P("/user/index"), "aria-label": "TronClass 首頁" }, h("span", { class: "brand-mark", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")), h("span", { class: "brand-text" }, "TronClass")),
         h("nav", { class: "nav", "aria-label": "主要" }, navHome, navCourses),
         h("div", { class: "bar-end" }, userButton, menu),

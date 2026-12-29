@@ -199,6 +199,9 @@ body {
   user-select: none;
 }
 
+.tb-icon { width: 20px; height: 20px; flex: none; }
+.drop-icon { width: 36px; height: 36px; }
+
 .tb-btn-labeled {
   padding: 0 11px;
   border-color: #d6d2c9;

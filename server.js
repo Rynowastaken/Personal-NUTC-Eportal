@@ -323,6 +323,7 @@ function contentType(filePath) {
     case ".jpg":
     case ".jpeg": return "image/jpeg";
     case ".webp": return "image/webp";
+    case ".ico": return "image/x-icon";
     case ".woff2": return "font/woff2";
     default: return "application/octet-stream";
   }
@@ -1744,12 +1745,6 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       sendError(res, 404, "Not found.");
-      return;
-    }
-
-    if (url.pathname === "/favicon.ico") {
-      res.writeHead(204, { "Cache-Control": "public, max-age=86400" });
-      res.end();
       return;
     }
 

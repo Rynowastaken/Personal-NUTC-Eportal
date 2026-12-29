@@ -244,9 +244,7 @@ async function handleAisSessionExpiry() {
 }
 
 function renderIcons(root = document) {
-  if (window.lucide) {
-    window.lucide.createIcons({ root: root || document });
-  }
+  window.NutcIcons?.render(root);
 }
 
 function readLocal(key, fallback = "") {
@@ -1060,18 +1058,10 @@ function readBackgroundImageFile(file, sourceLabel = "Selected from files") {
 }
 
 function setStatusIcon(kind) {
-  const icons = {
-    valid:
-      '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="m8.8 12.2 2.1 2.1 4.5-4.7"></path></svg>',
-    busy:
-      '<svg viewBox="0 0 24 24" class="h-4 w-4 animate-spin" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path></svg>',
-    error:
-      '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5"></path><path d="M12 16.5h.01"></path></svg>',
-    login:
-      '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17l5-5-5-5"></path><path d="M15 12H4"></path><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"></path></svg>',
-  };
-
-  serverStatusIcon.innerHTML = icons[kind] || icons.login;
+  const names = { valid: "circle-check", busy: "loader", error: "alert" };
+  serverStatusIcon.replaceChildren(
+    window.NutcIcons.create(names[kind] || "log-in", "h-4 w-4" + (kind === "busy" ? " animate-spin" : "")),
+  );
 
   if (kind !== lastStatusIconKind) {
     lastStatusIconKind = kind;
@@ -1357,7 +1347,7 @@ function setScheduleMessage(message, { kind = "info" } = {}) {
     "flex min-h-[180px] items-center justify-center gap-3 px-4 text-center text-sm font-medium text-[var(--muted)]";
 
   const icon = document.createElement("i");
-  icon.dataset.lucide =
+  icon.dataset.icon =
     kind === "loading"
       ? "loader-circle"
       : kind === "error"
@@ -1807,7 +1797,7 @@ function setAbsenceMessage(message, { kind = "info" } = {}) {
     "flex min-h-[150px] items-center justify-center gap-3 px-3 text-center text-sm font-medium text-[var(--muted)]";
 
   const icon = document.createElement("i");
-  icon.dataset.lucide =
+  icon.dataset.icon =
     kind === "loading"
       ? "loader-circle"
       : kind === "error"
@@ -2124,7 +2114,7 @@ function buildModuleNode(module, index, { isPinned, canUnpin }) {
   pinButton.title = pinLabel;
 
   const pinIcon = document.createElement("i");
-  pinIcon.setAttribute("data-lucide", "pin");
+  pinIcon.setAttribute("data-icon", "pin");
   pinIcon.className = "h-3.5 w-3.5";
   pinIcon.setAttribute("aria-hidden", "true");
   pinButton.append(pinIcon);
@@ -2170,7 +2160,7 @@ function renderModules(modules, { animate = false } = {}) {
     if (toggleAllModulesIcon) {
       const glyph = document.createElement("i");
       glyph.setAttribute(
-        "data-lucide",
+        "data-icon",
         modulesExpanded ? "chevron-up" : "chevron-down",
       );
       glyph.className = "h-3.5 w-3.5";
@@ -2284,7 +2274,7 @@ function customLinkAction(label, handler, { tone = "neutral", icon = "" } = {}) 
 
   if (icon) {
     const pictogram = document.createElement("i");
-    pictogram.setAttribute("data-lucide", icon);
+    pictogram.setAttribute("data-icon", icon);
     pictogram.className = "h-3.5 w-3.5 shrink-0";
     pictogram.setAttribute("aria-hidden", "true");
     button.append(pictogram);

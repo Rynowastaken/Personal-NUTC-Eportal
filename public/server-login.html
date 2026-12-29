@@ -8,10 +8,14 @@
     />
     <meta name="color-scheme" content="dark" />
     <title>登入 ePortal · NUTC Portal</title>
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script src="/theme-defaults.js?v=1"></script>
     <link rel="stylesheet" href="/generated/site.css?v=1" />
     <link rel="stylesheet" href="/tile-wall.css?v=3" />
-    <script src="/vendor/lucide-1.24.0.min.js"></script>
+    <link rel="stylesheet" href="/icons.css" />
+    <script src="/icons.js"></script>
   </head>
   <body
     class="min-h-screen overflow-x-hidden bg-[#141018] font-sans text-[var(--foreground)] antialiased"
@@ -32,10 +36,10 @@
       <header class="flex min-h-14 items-center gap-3">
         <button
           id="closeButton"
-          class="portal-button inline-flex min-h-[42px] items-center gap-2 px-3 text-sm font-semibold rounded-[5px]"
+          class="inline-flex min-h-[42px] items-center gap-2 px-3 text-sm font-semibold rounded-[5px] border border-white/[.12] bg-white/[.07] text-[var(--foreground)] transition hover:bg-white/[.10]"
           type="button"
         >
-          <i data-lucide="arrow-left" class="h-4 w-4"></i>
+          <i data-icon="arrow-left" class="h-4 w-4"></i>
           <span>返回</span>
         </button>
 
@@ -62,10 +66,10 @@
       >
         <div class="flex items-center gap-3">
           <div
-            class="grid h-10 w-10 shrink-0 place-items-center rounded-[6px] border border-[var(--primary-ring)] bg-[var(--primary-soft)] text-[var(--primary)]"
+            class="grid h-10 w-10 shrink-0 place-items-center icon-tile"
             aria-hidden="true"
           >
-            <i data-lucide="key-round" class="h-5 w-5"></i>
+            <i data-icon="key-round" class="h-5 w-5"></i>
           </div>
           <h2 id="pageTitle" class="truncate text-lg font-semibold tracking-[-0.025em]">
             ePortal
@@ -87,11 +91,10 @@
         style="border-color: color-mix(in srgb, var(--accent) 32%, transparent);"
       >
         <div
-          class="mx-auto grid h-11 w-11 place-items-center rounded-[6px] border border-[#e8b86d]/30 bg-[#e8b86d]/[.10] text-[var(--accent)]"
-          style="border-color: color-mix(in srgb, var(--accent) 34%, transparent); background-color: color-mix(in srgb, var(--accent) 12%, transparent);"
+          class="mx-auto grid h-11 w-11 place-items-center icon-tile"
           aria-hidden="true"
         >
-          <i data-lucide="loader-2" class="h-5 w-5 animate-spin"></i>
+          <i data-icon="loader-2" class="h-5 w-5 animate-spin"></i>
         </div>
         <h2 id="busyTitle" class="mt-3 text-lg font-semibold">Server ePortal 正在忙碌</h2>
         <p
@@ -119,7 +122,7 @@
             type="button"
             class="portal-button inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[5px] px-4 text-sm font-semibold"
           >
-            <i data-lucide="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
+            <i data-icon="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
             立即重試
           </button>
           <a
@@ -136,10 +139,10 @@
         class="hidden rounded-[8px] border border-[#f07178]/20 bg-[rgba(12,10,14,.42)] p-5 text-center shadow-[0_1px_2px_rgba(0,0,0,.18)] backdrop-blur-[18px] backdrop-saturate-[170%]"
       >
         <div
-          class="mx-auto grid h-11 w-11 place-items-center rounded-[6px] border border-[#f07178]/25 bg-[#f07178]/[.08] text-[#f4a0a5]"
+          class="mx-auto grid h-11 w-11 place-items-center icon-tile danger"
           aria-hidden="true"
         >
-          <i data-lucide="triangle-alert" class="h-5 w-5"></i>
+          <i data-icon="triangle-alert" class="h-5 w-5"></i>
         </div>
         <h2 id="errorTitle" class="mt-3 text-lg font-semibold">無法登入</h2>
         <p
@@ -153,7 +156,7 @@
             type="button"
             class="portal-button inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[5px] px-4 text-sm font-semibold"
           >
-            <i data-lucide="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
+            <i data-icon="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
             重試登入
           </button>
           <a

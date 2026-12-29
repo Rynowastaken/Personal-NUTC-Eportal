@@ -4,6 +4,8 @@ import { renderPaginatedExam, PAPER_SPECS } from "./paginator.js";
 import { InkManager } from "./ink.js";
 import { exportExamToPdf, updatePrintPageRule } from "./pdf.js";
 
+window.NutcIcons.render();
+
 const STORAGE_KEY = "nutc-exam-paper:v2";
 const LEGACY_STORAGE_KEY = "nutc-exam-paper:v1";
 const HANDOFF_KEY = "nutc-exam-paper-handoff:v1";

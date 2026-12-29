@@ -25,7 +25,9 @@ or SSO flows while making visual-only changes.
 | `public/app.js` | Dashboard state and event handling |
 | `public/dashboard-cards.js` | Shared native-card rendering for modules and custom links |
 | `public/theme.js` | Theme and background appearance settings |
-| `public/hub-core.js` | DOM, icon, link and API-error helpers shared by the AIS, Library and TronClass pages; loaded before each |
+| `public/hub-core.js` | DOM, link and API-error helpers shared by the AIS, Library and TronClass pages; loaded before each |
+| `public/hub-glass.css` | Shared glass, type and spacing for the AIS, Library and TronClass pages; loaded after each page's own CSS |
+| `public/icons.js`, `public/icons.css` | The two-tone icon set and icon tile used by every page and the demo (`<i data-icon="name">`) |
 | `frontend/src/` | Compiled Tailwind styles and React/shadcn component source |
 | `test/` | Node's built-in test runner: unit and structure-regression tests |
 | `scripts/check-syntax.mjs` | Discovers source JavaScript automatically for `node --check` |

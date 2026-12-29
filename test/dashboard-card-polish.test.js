@@ -54,7 +54,7 @@ test("built-in modules and pinned links share smooth card rendering", async () =
   assert.match(native.children[2].className, /dashboard-module-action/);
   assert.equal(native.style.properties["--module-accent"], opts.accent);
   assert.equal(custom.style.properties["--module-accent"], opts.accent);
-  assert.equal(custom.children[2].children[0].attributes["data-lucide"], "external-link");
+  assert.equal(custom.children[2].children[0].attributes["data-icon"], "external-link");
   assert.equal(custom.children[1].children[0].textContent, opts.titleText);
   // The browser may still have yesterday's generated CSS after a dashboard
   // git update. These surfaces must be visible from JS alone on mobile.
@@ -73,7 +73,7 @@ test("built-in modules and pinned links share smooth card rendering", async () =
     assert.equal(card.style.overflow, "hidden");
     assert.equal(card.style.backgroundClip, "padding-box");
     assert.equal(card.style.border, "1px solid rgba(255,255,255,.12)");
-    assert.equal(card.children[0].style.borderRadius, "4px");
+    assert.equal(card.children[0].style.borderRadius, "8px");
     assert.equal(card.children[2].style.borderRadius, "4px");
     assert.equal(card.children[0].style.backgroundClip, "padding-box");
     assert.equal(card.children[2].style.backgroundClip, "padding-box");

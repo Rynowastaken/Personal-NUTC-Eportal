@@ -282,8 +282,7 @@ test("library module, server routing, CSP, and frontend safety invariants hold",
   assert.match(server, /serveStatic\(req, res, "\/library\.html"\)/);
   assert.match(libraryHtml, /<script src="\/library\.js"><\/script>/);
   assert.match(libraryJs, /const BASE = "\/library"/);
-  assert.deepEqual(libraryJs.match(/innerHTML\s*=/g), ["innerHTML ="]);
-  assert.match(libraryJs, /svg\.innerHTML = ICONS\[name\] \|\| ICONS\.book;/);
+  assert.doesNotMatch(libraryJs, /innerHTML\s*=/);
   assert.doesNotMatch(libraryJs, /insertAdjacentHTML/);
 });
 

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 import {
   MODULES,
@@ -15,6 +16,11 @@ import {
   validatePinnedModules,
 } from "../src/dashboard-preferences.js";
 
+const loadIcons = async () => {
+  const window = {};
+  vm.runInNewContext(await read("public/icons.js"), { window });
+  return window;
+};
 const read = (path) => readFile(new URL("../" + path, import.meta.url), "utf8");
 
 test("curated ePortal catalog exposes all 16 official subsystems safely with valid icons", async () => {
@@ -36,9 +42,7 @@ test("curated ePortal catalog exposes all 16 official subsystems safely with val
     "tronclass",
   ]);
 
-  const lucide = await read("public/vendor/lucide-1.24.0.min.js");
-  const toPascal = (name) =>
-    name.split("-").map((part) => part[0].toUpperCase() + part.slice(1)).join("");
+  const { NutcIcons: icons } = await loadIcons();
 
   for (const item of list) {
     assert.equal("path" in item, false, `${item.id} must not expose internal path`);
@@ -49,10 +53,7 @@ test("curated ePortal catalog exposes all 16 official subsystems safely with val
         item.launchPath === "/library" ||
         item.launchPath === `/go/${item.id}`,
     );
-    assert.ok(
-      new RegExp(`\\b${toPascal(item.icon)}\\b`).test(lucide),
-      `Missing Lucide icon ${item.icon} (${toPascal(item.icon)})`,
-    );
+    assert.ok(icons.has(item.icon), `Missing icon ${item.icon}`);
   }
 });
 
