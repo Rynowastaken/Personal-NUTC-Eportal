@@ -59,6 +59,7 @@ let lastStatusKind = "";
 let lastStatusTitle = "";
 let pageCardShown = false;
 let startupStartedAt = Date.now();
+let editedSinceRender = false;
 
 function readStoredToken() {
   try {
@@ -262,7 +263,8 @@ function startCompletionPolling() {
   const poll = async () => {
     if (Date.now() >= completionPollUntil) {
       clearCompletionPolling();
-      await refresh();
+      // Redrawing the form would wipe whatever is being retyped.
+      if (!editedSinceRender) await refresh();
       return;
     }
 
@@ -503,6 +505,34 @@ function isVerificationField(control) {
   return /captcha|verification|verify|security[\s_-]*code|驗證碼|驗証碼|圖形碼|校驗碼/i.test(hint);
 }
 
+// The school checks the code before it looks at the password, so this error
+// says nothing about the password. A message naming the account or password,
+// or a mix of them, does not count.
+function onlyVerificationFailed(messages = []) {
+  return messages.some((message) =>
+    /驗證碼|驗証碼|圖形碼|校驗碼|captcha|verification code/i.test(message) &&
+    /錯誤|過期|不正確|失效|invalid|incorrect|wrong|expired/i.test(message) &&
+    !/密碼|帳號|password|account/i.test(message));
+}
+
+function isPasswordControl(control) {
+  return control.tag === "input" && control.type === "password";
+}
+
+// Put back only the password just submitted. It is never stored anywhere.
+function restorePasswords(sentPasswords) {
+  for (const control of (lastState?.page?.controls || []).filter(isPasswordControl)) {
+    const sent = sentPasswords.find((item) => item.name === control.name);
+    const input = document.getElementById(`bridge-${control.key}`);
+    if (sent?.value && input && !input.value) input.value = sent.value;
+  }
+
+  const verification = (lastState?.page?.controls || []).find(isVerificationField);
+  if (verification) {
+    document.getElementById(`bridge-${verification.key}`)?.focus({ preventScroll: true });
+  }
+}
+
 function makeAction(control, index) {
   const button = document.createElement("button");
   button.type = "button";
@@ -559,6 +589,7 @@ function leaveLoginPage() {
 
 function render(state) {
   lastState = state;
+  editedSinceRender = false;
   unauthorizedRecoveryAttempts = 0;
 
   clearStartupPolling();
@@ -862,12 +893,17 @@ async function submitAction(activate = null, pressEnter = false) {
 
   setStatus("checking", "正在提交…");
 
+  const fields = collectFields();
+  const sentPasswords = (lastState?.page?.controls || [])
+    .filter(isPasswordControl)
+    .map((control) => ({ name: control.name, value: fields[control.key] }));
+
   try {
     const state = await bridgeApi("/api/login-bridge/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        fields: collectFields(),
+        fields,
         activate,
         pressEnter,
       }),
@@ -875,7 +911,9 @@ async function submitAction(activate = null, pressEnter = false) {
 
     render(state);
 
-    if (watchForCompletion && !state.complete) {
+    if (!state.complete && onlyVerificationFailed(state.page?.messages)) {
+      restorePasswords(sentPasswords);
+    } else if (watchForCompletion && !state.complete) {
       startCompletionPolling();
     }
   } catch (error) {
@@ -923,6 +961,10 @@ function showError(message, code = "") {
   disposeImages();
   renderIcons();
 }
+
+bridgeForm.addEventListener("input", () => {
+  editedSinceRender = true;
+});
 
 bridgeForm.addEventListener("submit", (event) => {
   event.preventDefault();
