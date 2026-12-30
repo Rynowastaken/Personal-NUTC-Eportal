@@ -1,0 +1,109 @@
+/* AIS demo keeps the production component styles. These narrow overrides fix
+ * content that could previously extend outside the mobile viewport. */
+main,
+.dialog {
+  overflow-wrap: anywhere;
+}
+
+main .section,
+main .course-copy-stack,
+main .assessment-row,
+main .week-body,
+main .course-card-name,
+main .meta-part,
+main .stat,
+main .check-name {
+  min-width: 0;
+}
+
+.course-copy-stack,
+.assessment-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.assessment-head b {
+  flex: none;
+  max-width: 40%;
+  text-align: right;
+}
+
+/* Long course warning (originally a fixed-height nowrap chip) and progress
+ * requirements must wrap rather than expanding their parent grid. */
+.leave-chips .chip,
+.progress-foot .chip {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.leave-chips .chip {
+  min-height: 28px;
+}
+
+.course-card-top .chip,
+.row-end .chip {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  white-space: normal;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.course-card-top .chip {
+  flex: none;
+  max-width: 48%;
+}
+
+.row-end {
+  min-width: 0;
+  max-width: min(42vw, 280px);
+}
+
+.grade-pill {
+  max-width: min(42vw, 130px);
+  height: auto;
+  min-height: 26px;
+  white-space: normal;
+  padding-block: 3px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.section-head > h2 {
+  min-width: 0;
+}
+
+.dialog .prose table {
+  width: auto;
+  table-layout: fixed;
+}
+
+.dialog .prose pre {
+  white-space: pre-wrap;
+}
+
+/* At 320px five class days and the time column fit without hiding Friday.
+ * Six-/seven-day timetables retain their own horizontal scrolling region. */
+@media (max-width: 359px) {
+  .week {
+    --time: 34px;
+    --day: 50px;
+  }
+  .course-block {
+    padding-inline: 3px;
+  }
+}
+
+@media (max-width: 480px) {
+  .check-row {
+    grid-template-columns: minmax(0, 1fr) 38px 30px 30px;
+    gap: 6px;
+    padding-inline: 12px;
+  }
+}
