@@ -1,0 +1,19 @@
+/* Keep the production TronClass styling; only repair narrow overflow and the
+ * offline player. These selectors are scoped to the TronClass demo entry. */
+body[data-demo-tronclass] .ai-followup textarea { min-width: 0; }
+body[data-demo-tronclass] .viewer-head .row-title { min-width: 0; }
+body[data-demo-tronclass] .prose pre { max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+body[data-demo-tronclass] .fact { min-width: 0; overflow-wrap: anywhere; }
+body[data-demo-tronclass] .review-head-tags { overflow-wrap: anywhere; }
+body[data-demo-tronclass] .demo-video-player { display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; gap: 14px; padding: 14px; background: radial-gradient(ellipse at center,#282333 0,#09080a 72%); color: var(--text); text-align: center; }
+body[data-demo-tronclass] .demo-video-player .demo-video-label { font-size: 14px; color: var(--muted); }
+body[data-demo-tronclass] .demo-video-player .demo-video-play { min-width: 104px; }
+body[data-demo-tronclass] .demo-video-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+body[data-demo-tronclass] .demo-video-progress { width: min(260px,100%); height: 4px; accent-color: var(--primary); }
+@media (max-width: 380px) {
+  body[data-demo-tronclass] .toolbar .seg { display: flex; max-width: 100%; flex-wrap: wrap; }
+  body[data-demo-tronclass] .toolbar .seg button { padding-inline: 9px; }
+  body[data-demo-tronclass] .toolbar .search { min-width: 0; }
+  body[data-demo-tronclass] .viewer-head { flex-wrap: wrap; }
+  body[data-demo-tronclass] .viewer-head .row-title { flex-basis: 100%; }
+}

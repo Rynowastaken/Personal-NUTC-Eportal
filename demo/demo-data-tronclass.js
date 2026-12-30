@@ -290,8 +290,8 @@ export function createTronclassMockHandler() {
   let aiConfig = {
     enabled: true,
     provider: "opencode-go",
-    baseUrl: "https://opencode.ai/inference/go/openai/v1",
-    model: "deepseek-v4.1-flash",
+    baseUrl: "https://demo-ai.example.invalid/v1",
+    model: "demo-structured-answer",
     hasKey: true,
   };
 
@@ -380,6 +380,20 @@ export function createTronclassMockHandler() {
       },
     ],
     [
+      504,
+      {
+        id: 504, courseId: 203, title: "簡答練習：無障礙網頁介面（離線示範）", module_id: 2031, sort: 3,
+        start_time: isoTime(-2, 9, 0), end_time: isoTime(7, 23, 59), limit_time: 15, submit_times: 0,
+        submitted_times: 0, subjects_count: 1, total_points: 100, is_practice_mode: true,
+        enable_invigilation: false, check_submit_ip_consistency: false, has_audio: false, has_temporary_submission: false,
+        description: "<p>此簡答題支援輸入、儲存、恢復作答與交卷檢討；示範環境不評定實際成績。</p>",
+        questions: [{ id: 6401, type: "short_answer", point: 100,
+          description: "<p>請說明如何設計支援鍵盤操作的響應式網頁，包含焦點提示與長內容排版。</p>",
+          answer_explanation: "<p>參考方向：以語意化元素、清楚 focus-visible 狀態及可換行內容改善操作體驗。</p>" }],
+        submissions: [], tempStorage: null,
+      },
+    ],
+    [
       503,
       {
         id: 503,
@@ -426,7 +440,7 @@ export function createTronclassMockHandler() {
             "<h3>本單元學習目標</h3><p>理解函數相依（Functional Dependency）與無損分解條件，並能將實際訂單表格一步步拆分至 3NF／BCNF。</p><ul><li>掌握候選鍵推導步驟</li><li>識別部份相依與遞移相依</li></ul>",
         },
         uploads: [
-          { id: 8101, reference_id: 8101, name: "Week03_Database_Normalization_Slides.pdf", size: 2_450_000, type: "attachment", allow_download: true },
+          { id: 8101, reference_id: 8101, name: "Week03_Database_Normalization_Slides.pdf", size: 2_450_000, type: "document", allow_download: true },
           { id: 8102, reference_id: 8102, name: "Week03_ER_Practice_Schema.sql", size: 18_400, type: "attachment", allow_download: true },
         ],
       },
@@ -475,7 +489,7 @@ export function createTronclassMockHandler() {
             is_draft: false,
             submitted_at: isoTime(-2, 21, 15),
             final_score: 94,
-            comment: "版面層次清晰，桌機與手機斷點轉換自然，Focus 狀態符合標準。",
+            instructor_comment: "版面層次清晰，桌機與手機斷點轉換自然，Focus 狀態符合標準。",
             content: "<p>已完成 Grid Responsive Dashboard Demo 並推送程式碼。</p>",
             uploads: [{ id: 8201, reference_id: 8201, name: "lab03-frontend-solution.zip" }],
           },
@@ -496,8 +510,18 @@ export function createTronclassMockHandler() {
           description: "<p>包含 0/1 背包問題狀態轉移表推導，以及 Dijkstra 鬆弛（Relaxation）步驟動畫解析講義。</p>",
         },
         uploads: [
-          { id: 8301, reference_id: 8301, name: "Week04_DP_and_Shortest_Path.pdf", size: 3_120_000, type: "attachment", allow_download: true },
+          { id: 8301, reference_id: 8301, name: "Week04_DP_and_Shortest_Path.pdf", size: 3_120_000, type: "document", allow_download: true },
         ],
+      },
+    ],
+    [
+      7006,
+      {
+        id: 7006, courseId: 203, module_id: 2031, sort: 2, type: "online_video",
+        title: "響應式介面與鍵盤導覽（離線播放器示範）", start_time: isoTime(-4, 9, 0),
+        data: { link: "/embed/demoFixture1", pause_when_leaving_window: true,
+          description: "<p>此為本地模擬播放器，按下播放即可體驗進度與暫停功能。沒有影音串流或外部連線。</p>" },
+        uploads: [],
       },
     ],
     [
@@ -542,36 +566,44 @@ export function createTronclassMockHandler() {
     204: new Map([[7005, "part"]]),
   };
 
-  const gradeSubmission = (exam, sentSubjects) => {
-    const chosenMap = new Map();
-    for (const s of sentSubjects || []) {
-      const ids = s.answer?.answer_option_ids || s.answer_option_ids || [];
-      chosenMap.set(Number(s.subject_id), ids.map(Number));
-    }
-    const correctAnswers = [];
-    const correctData = {};
-    const submissionSubjects = [];
-    let score = 0;
-
-    for (const q of exam.questions) {
-      const expectedIds = (q.options || []).filter((o) => o.is_answer).map((o) => o.id).sort((a, b) => a - b);
-      const chosenIds = (chosenMap.get(q.id) || []).toSorted((a, b) => a - b);
+  // Keep the storage response shape compatible with production TronClass's
+  // resume path (flat answer_option_ids/answer). The submit request is nested.
+  function normalizeSubjects(exam, subjects) {
+    const sent = new Map((Array.isArray(subjects) ? subjects : []).filter(s => s && typeof s === "object").map(s => [Number(s.subject_id), s]));
+    return exam.questions.map(q => {
+      const s = sent.get(q.id) || {};
+      if (q.type === "short_answer") {
+        const value = typeof s.answer === "string" ? s.answer : typeof s.answer?.answer === "string" ? s.answer.answer : "";
+        return { subject_id: q.id, answer: value.slice(0, 20_000), attachments: [] };
+      }
+      const raw = s.answer?.answer_option_ids || s.answer_option_ids || [];
+      const allowed = new Set((q.options || []).map(o => o.id));
+      const ids = [...new Set((Array.isArray(raw) ? raw : []).map(Number).filter(id => allowed.has(id)))];
+      return { subject_id: q.id, answer_option_ids: q.type === "multiple_selection" ? ids : ids.slice(0, 1) };
+    });
+  }
+  const gradeSubmission = (exam, sentSubjects, restored = null) => {
+    const answers = normalizeSubjects(exam, sentSubjects);
+    const correctAnswers = [], correctData = {};
+    let score = 0, hasText = false;
+    for (const [index, q] of exam.questions.entries()) {
+      if (q.type === "short_answer") { hasText = true; continue; }
+      const expectedIds = (q.options || []).filter(o => o.is_answer).map(o => o.id).sort((a,b) => a-b);
+      const chosenIds = (answers[index].answer_option_ids || []).toSorted((a,b) => a-b);
       const ok = expectedIds.length > 0 && expectedIds.join(",") === chosenIds.join(",");
       if (ok) score += Number(q.point) || 0;
-      correctAnswers.push({ subject_id: q.id, answer_option_ids: expectedIds });
-      correctData[q.id] = ok;
-      submissionSubjects.push({ subject_id: q.id, answer_option_ids: chosenIds });
+      correctAnswers.push({subject_id:q.id,answer_option_ids:expectedIds});
+      correctData[q.id]=ok;
     }
-
     const sub = {
-      id: ++nextSubmissionId,
-      submitted_at: new Date().toISOString(),
+      id: restored?.id || ++nextSubmissionId,
+      demoAttemptId: restored?.demoAttemptId ?? exam.tempStorage?.id ?? null,
+      submitted_at: restored?.submitted_at || new Date().toISOString(),
       submit_method_text: "主動交卷（示範模擬計分）",
-      score,
-      subjects_data: { subjects: exam.questions },
-      submission_data: { score, subjects: submissionSubjects },
-      correct_answers_data: { correct_answers: correctAnswers },
-      correct_data: correctData,
+      score: hasText ? null : score,
+      subjects_data: {subjects:exam.questions},
+      submission_data: {score:hasText ? null : score, subjects:answers},
+      correct_answers_data: {correct_answers:correctAnswers}, correct_data:correctData,
     };
     exam.submissions.push(sub);
     exam.submitted_times = exam.submissions.length;
@@ -579,6 +611,49 @@ export function createTronclassMockHandler() {
     exam.tempStorage = null;
     return sub;
   };
+
+  // Only fictional exam state is kept in this demo-specific tab session. Do
+  // not store credentials or live data. A refresh/Exam Paper handoff can resume
+  // exactly the attempted mock paper instead of silently throwing answers away.
+  const ATTEMPT_KEY = "nutc-portal-demo-tronclass-attempts-v1";
+  const validId = id => Number.isSafeInteger(id) && id >= 9101 && id <= 1000000;
+  function remaining(exam, startedAt) {
+    return Math.max(0, (exam.limit_time || 20) * 60 - Math.floor((Date.now() - startedAt)/1000));
+  }
+  function persist() {
+    try {
+      const data = [...exams.values()].map(exam => ({id:exam.id,
+        submissions:exam.submissions.filter(s=>validId(s.id)).slice(-30).map(s=>({id:s.id,demoAttemptId:s.demoAttemptId,submitted_at:s.submitted_at,subjects:s.submission_data.subjects})),
+        temp:exam.tempStorage && {id:exam.tempStorage.id,startedAt:exam.tempStorage.startedAt,subjects:exam.tempStorage.submission_data.subjects}}));
+      sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify(data));
+    } catch { /* private browsing or quota: the current in-memory session still works */ }
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(ATTEMPT_KEY)||"null");
+    if (Array.isArray(saved)) for (const value of saved.slice(0,8)) {
+      const exam = value && exams.get(value.id);
+      if (!exam || exam.enable_invigilation || !exam.questions.length) continue;
+      const seen = new Set();
+      if (Array.isArray(value.submissions)) for (const attempt of value.submissions.slice(-30)) {
+        if (!attempt || !validId(attempt.id) || seen.has(attempt.id) || !Number.isFinite(Date.parse(attempt.submitted_at)) || (exam.submit_times && exam.submissions.length >= exam.submit_times)) continue;
+        seen.add(attempt.id);nextSubmissionId=Math.max(nextSubmissionId,attempt.id,validId(attempt.demoAttemptId)?attempt.demoAttemptId:0);
+        gradeSubmission(exam,attempt.subjects,{id:attempt.id,demoAttemptId:validId(attempt.demoAttemptId)?attempt.demoAttemptId:null,submitted_at:attempt.submitted_at});
+      }
+      const temp = value.temp;
+      if (temp && validId(temp.id) && Number.isFinite(temp.startedAt) && temp.startedAt<=Date.now() && remaining(exam,temp.startedAt)>0 && (!exam.submit_times || exam.submissions.length<exam.submit_times)) {
+        nextSubmissionId=Math.max(nextSubmissionId,temp.id);
+        exam.tempStorage={id:temp.id,instance_id:exam.id*100+1,startedAt:temp.startedAt,left_time:remaining(exam,temp.startedAt),submission_data:{subjects:normalizeSubjects(exam,temp.subjects)}};
+        exam.has_temporary_submission=true;
+      }
+    }
+  } catch { /* invalid or inaccessible storage is ignored */ }
+
+  function eligibility(exam) {
+    if (exam.enable_invigilation || exam.has_audio || exam.check_submit_ip_consistency) return "這份測驗需要使用原站；示範模式不會連線原站。";
+    if (Date.parse(exam.start_time)>Date.now() || Date.parse(exam.end_time)<Date.now()) return "測驗尚未開放或已結束。";
+    if (exam.submit_times>0 && exam.submissions.length>=exam.submit_times) return "作答次數已用完。";
+    return null;
+  }
 
   return async (method, url, body) => {
     const p = url.pathname;
@@ -680,7 +755,7 @@ export function createTronclassMockHandler() {
           is_student: true,
         },
       ];
-      return { status: 200, body: { todo_list: todos } };
+      return { status: 200, body: { todo_list: todos.filter(todo => todo.id !== 501 || exams.get(501).submissions.length === 0) } };
     }
 
     const courseMatch = p.match(/^\/tronclass\/api\/courses?\/(\d+)(?:\/(.*))?$/);
@@ -736,10 +811,10 @@ export function createTronclassMockHandler() {
       }
       if (sub === "exam-scores") {
         const examScores = [...exams.values()]
-          .filter((e) => e.courseId === cid && e.submissions.length > 0)
+          .filter((e) => e.courseId === cid && e.submissions.some(s=>typeof s.score === "number"))
           .map((e) => ({
             activity_id: e.id,
-            score: Math.max(...e.submissions.map((s) => Number(s.score) || 0)),
+            score: Math.max(...e.submissions.filter(s=>typeof s.score === "number").map(s=>s.score)),
           }));
         return { status: 200, body: { exam_scores: examScores } };
       }
@@ -747,6 +822,12 @@ export function createTronclassMockHandler() {
 
     const readMatch = p.match(/^\/tronclass\/api\/course\/activities-read\/(\d+)$/);
     if (readMatch && method === "POST") {
+      const act = activities.get(Number(readMatch[1]));
+      if (!act) return {status:404,body:{error:"找不到示範活動。"}};
+      const reads = completenessByCourse[act.courseId] || (completenessByCourse[act.courseId] = new Map());
+      const previous = reads.get(act.id);
+      if (act.type === "material" && body?.upload_id) reads.set(act.id,"full");
+      if (act.type === "online_video" && Number(body?.end)>Number(body?.start)) reads.set(act.id, Number(body.end)>=45 || previous==="full" ? "full" : "part");
       return { status: 200, body: { ok: true } };
     }
 
@@ -769,7 +850,7 @@ export function createTronclassMockHandler() {
       return {
         status: 200,
         body: {
-          is_closed: false,
+          is_closed: Date.parse(exam.end_time)<Date.now(),
           enable_invigilation: exam.enable_invigilation,
           has_audio: exam.has_audio,
           check_submit_ip_consistency: exam.check_submit_ip_consistency,
@@ -781,18 +862,19 @@ export function createTronclassMockHandler() {
     if (saveMultiMatch && (method === "PUT" || method === "POST")) {
       for (const exam of exams.values()) {
         if (exam.tempStorage && exam.tempStorage.id === Number(saveMultiMatch[1])) {
-          exam.tempStorage.submission_data = { subjects: body?.subjects_answers || [] };
+          exam.tempStorage.submission_data = { subjects: normalizeSubjects(exam, body?.subjects_answers) };
+          persist();
+          return { status: 200, body: {ok:true} };
         }
       }
-      return { status: 200, body: { ok: true } };
+      return { status: 404, body: { error: "找不到暫存作答。" } };
     }
 
     const leftTimeMatch = p.match(/^\/tronclass\/api\/exams\/(\d+)\/left_time$/);
     if (leftTimeMatch) {
       for (const exam of exams.values()) {
         if (exam.tempStorage && exam.tempStorage.id === Number(leftTimeMatch[1])) {
-          const elapsed = Math.floor((Date.now() - exam.tempStorage.startedAt) / 1000);
-          const left = Math.max(60, (exam.limit_time || 20) * 60 - elapsed);
+          const left = remaining(exam, exam.tempStorage.startedAt);
           exam.tempStorage.left_time = left;
           return { status: 200, body: { left_time: left } };
         }
@@ -818,23 +900,35 @@ export function createTronclassMockHandler() {
       }
       if (sub === "submissions/storage") {
         if (method === "POST") {
+          const problem = eligibility(exam);
+          if (problem) return {status:403,body:{error:problem}};
           if (!exam.tempStorage) {
             exam.tempStorage = {
               id: ++nextSubmissionId,
               instance_id: eid * 100 + 1,
               startedAt: Date.now(),
               left_time: (exam.limit_time || 20) * 60,
-              submission_data: { subjects: body?.subjects || [] },
+              submission_data: { subjects: normalizeSubjects(exam,body?.subjects) },
             };
             exam.has_temporary_submission = true;
+            persist();
           }
+          exam.tempStorage.left_time = remaining(exam,exam.tempStorage.startedAt);
           return { status: 200, body: exam.tempStorage };
         }
+        if (exam.tempStorage) exam.tempStorage.left_time=remaining(exam,exam.tempStorage.startedAt);
         return { status: 200, body: exam.tempStorage || {} };
       }
       if (sub === "submissions") {
         if (method === "POST") {
+          const attemptId = Number(body?.exam_submission_id);
+          const existing = exam.submissions.find(s=>validId(attemptId)&&s.demoAttemptId===attemptId);
+          if (existing) return {status:200,body:{id:existing.id,score:existing.score}};
+          const problem=eligibility(exam);
+          if (problem) return {status:403,body:{error:problem}};
+          if (!exam.tempStorage || exam.tempStorage.id!==attemptId) return {status:409,body:{error:"暫存作答已不存在。"}};
           const created = gradeSubmission(exam, body?.subjects || []);
+          persist();
           return { status: 200, body: { id: created.id, score: created.score } };
         }
         return {
