@@ -1,0 +1,8 @@
+/* Preserve the production HTML's stylesheet cascade. Importing these through
+   separate JavaScript modules lets Vite extract shared CSS *before* library.css,
+   reversing production's glass/typography overrides. One ordered CSS entry
+   keeps the production visual design intact; only demo chrome follows it. */
+@import "../public/library.css";
+@import "../public/hub-glass.css";
+@import "../public/icons.css";
+@import "./demo-hub-chrome.css";

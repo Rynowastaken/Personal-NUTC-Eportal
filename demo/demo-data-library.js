@@ -612,11 +612,20 @@ function computeFacets(items) {
   ].filter((group) => group.items.length > 0);
 }
 
-export function createLibraryMockHandler() {
+export function createLibraryMockHandler({ now = () => Date.now(), persist = true } = {}) {
   const catalog = generateDemoCatalog();
   const byId = new Map(catalog.map((b) => [b.id, b]));
 
   const DEMO_FAV_STORAGE_KEY = "nutc-library-demo-favorites-v2";
+  const DEMO_SESSION_KEY = "nutc-library-demo-session-v1";
+  const readStorage = (kind, key) => {
+    if (!persist || typeof window === "undefined") return null;
+    try { return JSON.parse(window[kind].getItem(key) || "null"); } catch { return null; }
+  };
+  const writeStorage = (kind, key, value) => {
+    if (!persist || typeof window === "undefined") return;
+    try { window[kind].setItem(key, JSON.stringify(value)); } catch { /* private browsing */ }
+  };
   const toFavSnapshot = (b) => ({
     id: String(b.id),
     title: b.title || "",
@@ -628,25 +637,26 @@ export function createLibraryMockHandler() {
     detailPath: b.detailPath || "",
     officialUrl: b.officialUrl || "",
     coverProxyUrl: b.coverProxyUrl || "",
-    savedAt: b.savedAt || new Date().toISOString(),
+    savedAt: new Date(now()).toISOString(),
   });
   let favorites = (() => {
-    try {
-      const saved = JSON.parse(globalThis.localStorage?.getItem(DEMO_FAV_STORAGE_KEY) || "null");
-      if (Array.isArray(saved)) return saved;
-    } catch {}
+    const saved = readStorage("localStorage", DEMO_FAV_STORAGE_KEY);
+    if (Array.isArray(saved)) {
+      // Migrate old snapshot records to fixture ids. Never replay arbitrary
+      // titles, URLs or covers from localStorage into an image/link element.
+      const ids = [...new Set(saved.slice(0, catalog.length).map((item) => String(item?.id ?? item)))];
+      return ids.map((id) => byId.get(id)).filter(Boolean).map(toFavSnapshot);
+    }
     return catalog.slice(0, 2).map(toFavSnapshot);
   })();
   const saveDemoFavorites = (next) => {
     favorites = next;
-    try {
-      globalThis.localStorage?.setItem(DEMO_FAV_STORAGE_KEY, JSON.stringify(next));
-    } catch {}
+    writeStorage("localStorage", DEMO_FAV_STORAGE_KEY, next.map((item) => item.id));
   };
 
   // Sample account: due dates move with today so the reminders always show.
   const demoDate = (days) =>
-    new Date(Date.now() + 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    new Date(now() + 8 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
   const demoLoan = (book, daysLeft, renewable) => ({
     id: `loan-${book.id}`,
     renewable,
@@ -663,62 +673,115 @@ export function createLibraryMockHandler() {
     renewUntil: demoDate(daysLeft + 30),
     detailPath: book.detailPath,
   });
-  let accountConnected = true;
+  // Keep only canonical fixture ids/dates/times in this tab's session. Neither
+  // free-text search nor any typed contact, name, email or comment is retained.
+  const today = demoDate(0);
+  const stored = readStorage("sessionStorage", DEMO_SESSION_KEY);
+  const session = stored?.today === today ? stored : null;
+  const validDate = (date) => {
+    if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const at = Date.parse(`${date}T00:00:00Z`);
+    return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === date;
+  };
+  const isClosed = (date) => new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
+  let accountConnected = session?.connected !== false;
   let loans = [demoLoan(catalog[4], 2, true), demoLoan(catalog[0], 12, true), demoLoan(catalog[7], 26, false)];
-  let requests = [
-    {
-      id: "request-1",
-      cancellable: true,
-      type: "預約",
-      title: catalog[9].title,
-      author: catalog[9].author,
-      status: "已到館",
-      ready: true,
-      pickup: "三民總館",
-      requestDate: demoDate(-6),
-      pickupBy: demoDate(4),
-      detailPath: catalog[9].detailPath,
-    },
-  ];
+  const renewableIds = new Set(loans.filter((loan) => loan.renewable).map((loan) => loan.id));
+  const renewedIds = new Set((Array.isArray(session?.renewed) ? session.renewed : []).filter((id) => renewableIds.has(id)));
   const renew = (loan) => {
-    Object.assign(loan, demoLoan(loan, loan.daysLeft + 14, false), { id: loan.id, location: loan.location });
+    loan.daysLeft += 14;
+    loan.dueDate = demoDate(loan.daysLeft);
+    loan.overdue = false;
+    loan.renewable = false;
+    renewedIds.add(loan.id);
     return { id: loan.id, title: loan.title, result: "renewed", status: "", dueDate: loan.dueDate, dueTime: loan.dueTime };
   };
+  for (const loan of loans) if (renewedIds.has(loan.id)) renew(loan);
 
-  // Rooms: a fixed pattern of taken slots, plus whatever the visitor books here.
+  const pickups = [{ key: "SM", label: "三民總館" }, { key: "MS", label: "民生分館" }];
+  const seedRequest = { id: "request-1", bookId: catalog[9].id, pickup: "SM", ready: true };
+  const validRequest = (entry) => entry && /^request-\d{1,8}$/.test(entry.id) && byId.has(entry.bookId) &&
+    pickups.some((p) => p.key === entry.pickup) && (!entry.ready || entry.id === seedRequest.id && entry.bookId === seedRequest.bookId);
+  let requestSpecs = Array.isArray(session?.requests)
+    ? session.requests.slice(0, catalog.length).filter(validRequest).map(({id, bookId, pickup, ready}) => ({id, bookId, pickup, ready: ready === true}))
+    : [seedRequest];
+  requestSpecs = [...new Map(requestSpecs.map((entry) => [entry.bookId, entry])).values()];
+  let nextRequestId = Math.max(2, ...requestSpecs.map((entry) => Number(entry.id.slice(8)) + 1));
+  const buildRequest = ({ id, bookId, pickup, ready }) => {
+    const book = byId.get(bookId);
+    return {
+      id, cancellable: true, type: "預約", title: book.title, author: book.author,
+      status: ready ? "已到館" : "處理中", ready, pickup: pickups.find((p) => p.key === pickup).label,
+      requestDate: demoDate(ready ? -6 : 0), pickupBy: ready ? demoDate(4) : "", detailPath: book.detailPath,
+    };
+  };
+
+  // Rooms: deterministic synthetic occupied slots and the visitor's own
+  // synthetic appointments. Booking ids stay stable; calendar never shows names.
   const CARREL_SLOTS = ["9-13時", "13-17時", "17-21時"];
-  const carrelBooking = (id, date, room, slot) => ({
-    id,
-    date,
-    room,
-    slot,
-    details: [
-      { label: "研究小間", value: `10F-${room}` },
-      { label: "日期", value: date },
-      { label: "時段", value: slot },
-      { label: "狀態", value: "尚未審核" },
-    ],
+  const CARREL_ROOMS = ["1", "2", "3", "4", "5", "6", "7"];
+  const carrelBooking = (id, date, room, slot) => ({ id, date, room, slot });
+  const baseCarrelSlots = (date) => {
+    if (isClosed(date)) return [];
+    const index = Number(date.slice(8)) - 1;
+    return [
+      { room: String((index % 7) + 1), time: CARREL_SLOTS[index % 3], state: index % 3 ? "approved" : "pending" },
+      { room: String(((index * 3) % 7) + 1), time: CARREL_SLOTS[(index + 1) % 3], state: "approved" },
+    ];
+  };
+  const seedDate = Array.from({ length: 7 }, (_, i) => demoDate(i + 2)).find((date) => !isClosed(date));
+  const seedSlot = CARREL_SLOTS.find((slot) => !baseCarrelSlots(seedDate).some((entry) => entry.room === "2" && entry.time === slot));
+  const validCarrel = (entry) => entry && typeof entry.id === "string" && /^\d{1,8}$/.test(entry.id) && validDate(entry.date) && entry.date >= today &&
+    !isClosed(entry.date) && CARREL_ROOMS.includes(entry.room) && CARREL_SLOTS.includes(entry.slot);
+  let carrelBookings = Array.isArray(session?.carrels)
+    ? session.carrels.slice(0, 100).filter(validCarrel).map(({id, date, room, slot}) => carrelBooking(id, date, room, slot))
+    : [carrelBooking("1", seedDate, "2", seedSlot)];
+  carrelBookings = [...new Map(carrelBookings.map((entry) => [`${entry.date}|${entry.room}|${entry.slot}`, entry])).values()];
+  let nextCarrelId = Math.max(2, ...carrelBookings.map((entry) => Number(entry.id) + 1));
+  const validTime = (time) => {
+    const m = String(time || "").match(/^(\d{2}):(\d{2})$/);
+    if (!m || Number(m[1]) < 8 || Number(m[1]) > 21 || ![0, 10, 20, 30, 40, 50].includes(Number(m[2]))) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  };
+  const validDiscussion = (entry) => {
+    if (!entry || !validDate(entry.date) || entry.date < today || isClosed(entry.date)) return false;
+    const [start, end, extra] = String(entry.time || "").split("~");
+    const a = validTime(start), z = validTime(end);
+    return !extra && a !== null && z !== null && z > a && z - a <= 240;
+  };
+  let discussionBookings = Array.isArray(session?.discussions)
+    ? session.discussions.slice(0, 100).filter(validDiscussion).map(({date,time}) => ({date,time})) : [];
+  discussionBookings = [...new Map(discussionBookings.map((entry) => [`${entry.date}|${entry.time}`, entry])).values()];
+  const saveSession = () => writeStorage("sessionStorage", DEMO_SESSION_KEY, {
+    today, connected: accountConnected, renewed: [...renewedIds], requests: requestSpecs,
+    carrels: carrelBookings, discussions: discussionBookings,
   });
-  let carrelBookings = [carrelBooking("1", demoDate(2), "2", CARREL_SLOTS[1])];
-  let discussionBookings = [];
-  const publicBookings = () => carrelBookings.map(({ id, details }) => ({ id, details }));
-  const roomDays = (kind, month) => {
+  const publicBookings = () => carrelBookings.map(({ id, date, room, slot }) => ({
+    id: date > today ? id : "", details: [
+      { label: "研究小間", value: `10F-${room}` }, { label: "日期", value: date },
+      { label: "時段", value: slot }, { label: "狀態", value: "尚未審核" },
+    ],
+  }));
+  const roomDays = (kind, month, room = "1") => {
     const last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
     return Array.from({ length: last }, (_, index) => {
       const date = `${month}-${String(index + 1).padStart(2, "0")}`;
-      const closed = new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
+      const closed = isClosed(date);
       const state = index % 3 ? "approved" : "pending";
       let bookings = [];
       if (!closed && kind === "carrel") {
         bookings = [
-          { room: String((index % 7) + 1), time: CARREL_SLOTS[index % 3], state },
-          { room: String(((index * 3) % 7) + 1), time: CARREL_SLOTS[(index + 1) % 3], state: "approved" },
-          ...carrelBookings
-            .filter((entry) => entry.date === date)
+          ...baseCarrelSlots(date),
+          ...carrelBookings.filter((entry) => entry.date === date)
             .map((entry) => ({ room: entry.room, time: entry.slot, state: "pending" })),
         ];
       } else if (!closed) {
-        if (index % 2) bookings.push({ time: kind === "discussion" ? "10:00~12:00" : "第3節~第4節", state });
+        if (kind === "screening") {
+          const screen = Number(room);
+          if ((index + screen) % (screen + 1)) bookings.push({ time: `第${screen * 2 - 1}節~第${screen * 2}節`, state });
+        } else if (index % 2) {
+          bookings.push({ time: "10:00~12:00", state });
+        }
         if (kind === "discussion") {
           bookings.push(...discussionBookings.filter((entry) => entry.date === date).map(({ time }) => ({ time, state: "pending" })));
         }
@@ -731,7 +794,7 @@ export function createLibraryMockHandler() {
     kind: "carrel",
     role: "學生",
     name: "王小明",
-    email: "student@example.edu.tw",
+    email: "student@example.invalid",
     rooms: options([1, 2, 3, 4, 5, 6, 7].map((n) => [String(n), `研究小間10F-${n}`])),
     slots: options([["1", "整天"], ["2", "9時-13時"], ["3", "13時-17時"], ["4", "17時-21時"]]),
     maxDays: 1,
@@ -754,27 +817,55 @@ export function createLibraryMockHandler() {
       ? {
           connected: true,
           expired: false,
-          fetchedAt: new Date().toISOString(),
+          fetchedAt: new Date(now()).toISOString(),
           sectionErrors: {},
           loans: [...loans].sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
-          requests,
+          requests: requestSpecs.map(buildRequest),
           fines: [],
           notices: [],
         }
       : { connected: false, expired: false };
 
+  const routeMethods = new Map([
+    ["account", ["GET"]], ["account/login", ["GET", "POST"]], ["account/login/stop", ["POST"]],
+    ["account/disconnect", ["POST"]], ["account/renew", ["POST"]], ["account/requests/cancel", ["POST"]],
+    ["account/holds/options", ["GET"]], ["account/holds", ["POST"]], ["rooms/calendar", ["GET"]],
+    ["rooms/form", ["GET"]], ["rooms/bookings", ["GET"]], ["rooms/book", ["POST"]], ["rooms/cancel", ["POST"]],
+    ["downloads", ["GET"]], ["favorites/school", ["GET"]], ["favorites", ["GET", "POST"]],
+    ["catalog/search", ["GET"]], ["catalog/availability", ["GET"]], ["catalog/item", ["GET"]],
+    ["catalog/marc", ["GET"]], ["databases", ["GET"]],
+  ]);
+  const failure = (status, code, error) => ({ status, body: { code, error } });
+  const invalidBooking = (error) => failure(400, "LIBRARY_BOOKING_INVALID", error);
+  const refusedBooking = (error) => failure(409, "LIBRARY_BOOKING_REFUSED", error);
+  const actionInvalid = (error, status = 400) => failure(status, "LIBRARY_ACTION_INVALID", error);
+  const actionRefused = (error) => failure(409, "LIBRARY_ACTION_REFUSED", error);
+  const holdOffered = (book) => book && book.availabilityStatus !== "online" && book.holdings.length > 0 &&
+    !requestSpecs.some((entry) => entry.bookId === book.id);
+  const nonempty = (v, max) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+  const validEmail = (v) => nonempty(v, 100) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
+  const currentMonth = today.slice(0, 7);
+  const maxMonth = new Date(Date.UTC(Number(currentMonth.slice(0,4)), Number(currentMonth.slice(5)) + 2, 1)).toISOString().slice(0,7);
+  const validMonth = (month) => /^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) && month >= currentMonth && month <= maxMonth;
+  const validBookingDate = (date) => validDate(date) && date >= today && date.slice(0, 7) <= maxMonth;
+  const dayCalendar = (kind, date) => roomDays(kind, date.slice(0, 7)).find((entry) => entry.date === date);
+
   return async (method, url, body) => {
     const p = url.pathname;
+    const route = p.startsWith("/api/library/") ? p.slice("/api/library/".length) : "";
+    const allowed = routeMethods.get(route) || (/^favorites\/99\d{10}$/.test(route) ? ["DELETE"] : null);
+    if (allowed && !allowed.includes(method)) return failure(405, "DEMO_METHOD_NOT_ALLOWED", "示範模式不支援此操作方式。");
 
     if (p === "/api/library/account") return { status: 200, body: getAccount() };
     // The demo never asks for a login: connecting simply switches the sample back on.
     if (p === "/api/library/account/login") {
-      accountConnected = true;
-      return { status: 200, body: { token: "demo", phase: "complete" } };
+      if (method === "POST") { accountConnected = true; saveSession(); }
+      return accountConnected ? { status: 200, body: { token: "demo", phase: "complete" } } : NOT_CONNECTED;
     }
     if (p === "/api/library/account/login/stop") return { status: 200, body: { ok: true } };
     if (p === "/api/library/account/disconnect") {
       accountConnected = false;
+      saveSession();
       return { status: 200, body: getAccount() };
     }
 
@@ -782,59 +873,95 @@ export function createLibraryMockHandler() {
       return NOT_CONNECTED;
     }
     if (p === "/api/library/account/renew") {
-      const wanted = loans.filter((loan) => loan.renewable && (body?.all || loan.id === body?.id));
-      return { status: 200, body: { results: wanted.map(renew) } };
+      if (body?.all !== true && !loans.some((loan) => loan.id === body?.id)) {
+        return actionInvalid("找不到這筆借閱，請重新整理。", 404);
+      }
+      const wanted = loans.filter((loan) => loan.renewable && (body?.all === true || loan.id === body?.id));
+      if (!wanted.length) return actionRefused("目前沒有可以續借的館藏，或這本書已經續借過了。");
+      const results = wanted.map(renew);
+      saveSession();
+      return { status: 200, body: { results } };
     }
     if (p === "/api/library/account/requests/cancel") {
-      requests = requests.filter((entry) => entry.id !== body?.id);
+      if (!requestSpecs.some((entry) => entry.id === body?.id)) return actionInvalid("找不到這筆預約，請重新整理。", 404);
+      requestSpecs = requestSpecs.filter((entry) => entry.id !== body.id);
+      saveSession();
       return { status: 200, body: { ok: true } };
     }
     if (p === "/api/library/account/holds/options") {
-      const pickups = [{ key: "SM", label: "三民總館" }, { key: "MS", label: "民生分館" }];
-      return { status: 200, body: { offered: true, pickups } };
+      const book = byId.get(url.searchParams.get("id"));
+      if (!book) return actionInvalid("找不到示範館藏條目。", 404);
+      return { status: 200, body: holdOffered(book) ? { offered: true, pickups } : { offered: false, elsewhere: false } };
     }
     if (p === "/api/library/account/holds") {
       const book = byId.get(String(body?.id));
-      if (!book) return { status: 404, body: { error: "找不到示範館藏條目。" } };
-      requests = [
-        ...requests,
-        {
-          id: `request-${requests.length + 2}-${book.id}`,
-          cancellable: true,
-          type: "預約",
-          title: book.title,
-          author: book.author,
-          status: "處理中",
-          ready: false,
-          pickup: body.pickup === "MS" ? "民生分館" : "三民總館",
-          requestDate: demoDate(0),
-          pickupBy: "",
-          detailPath: book.detailPath,
-        },
-      ];
+      if (!book) return actionInvalid("找不到示範館藏條目。", 404);
+      if (!holdOffered(book)) return actionRefused("這本書目前不開放預約，或你已經預約過了。");
+      if (!pickups.some((pickup) => pickup.key === body.pickup)) return actionInvalid("請選擇取書地點。");
+      if (typeof body.comment === "string" && body.comment.length > 500) return actionInvalid("備註最多 500 字。");
+      requestSpecs.push({ id: `request-${nextRequestId++}`, bookId: book.id, pickup: body.pickup, ready: false });
+      saveSession();
       return { status: 200, body: { ok: true } };
     }
 
     if (p === "/api/library/rooms/calendar") {
       const kind = url.searchParams.get("kind") || "carrel";
-      const month = url.searchParams.get("month") || demoDate(0).slice(0, 7);
-      return { status: 200, body: { kind, month, days: roomDays(kind, month) } };
+      const month = url.searchParams.get("month") || currentMonth;
+      const room = url.searchParams.get("room") || "1";
+      if (!["carrel", "discussion", "screening"].includes(kind) || !validMonth(month) ||
+          (kind === "screening" && !["1", "2", "3"].includes(room))) return invalidBooking("只能查看這個月到三個月後的預約並選擇有效空間。");
+      return { status: 200, body: { kind, room, month, days: roomDays(kind, month, room) } };
     }
     if (p === "/api/library/rooms/form") {
-      return { status: 200, body: url.searchParams.get("kind") === "discussion" ? DISCUSSION_FORM : CARREL_FORM };
+      const kind = url.searchParams.get("kind");
+      if (!["carrel", "discussion"].includes(kind)) return invalidBooking("這種空間請到學校的系統預約。");
+      return { status: 200, body: kind === "discussion" ? DISCUSSION_FORM : CARREL_FORM };
     }
     if (p === "/api/library/rooms/bookings") return { status: 200, body: { bookings: publicBookings() } };
     if (p === "/api/library/rooms/book") {
-      if (body?.kind === "discussion") {
-        discussionBookings = [...discussionBookings, { date: body.date, time: `${body.start}~${body.end}` }];
+      const kind = body?.kind;
+      if (!["carrel", "discussion"].includes(kind)) return invalidBooking("請選擇可預約的空間。");
+      const date = body?.date;
+      if (!validBookingDate(date)) return invalidBooking("請選擇今天或三個月內的使用日期。");
+      const calendar = dayCalendar(kind, date);
+      if (calendar.closed) return refusedBooking("這一天暫不開放預約。");
+      if (!nonempty(body.department, 100) || !nonempty(body.phone, 30)) return invalidBooking("請填寫系所和聯絡電話。");
+      if (kind === "discussion") {
+        const start = validTime(body.start), end = validTime(body.end);
+        if (date > demoDate(7)) return invalidBooking("討論室只能預約 7 天內的時段。");
+        if (start === null || end === null || end <= start || end - start > 240) return invalidBooking("結束時間必須晚於開始時間，一次最多預約 4 小時。");
+        const contact = body.contact || {};
+        if (!nonempty(body.purpose, 300) || !nonempty(contact.name, 50) || !nonempty(contact.id, 20) ||
+            !nonempty(contact.phone, 30) || !validEmail(contact.email)) return invalidBooking("請完整填寫事由與聯絡人資料。");
+        if (contact.name.trim() === DISCUSSION_FORM.name) return invalidBooking("聯絡人不能是申請人自己。");
+        if (!Array.isArray(body.people) || body.people.length < 6 || body.people.length > 20 ||
+            !body.people.every((person) => nonempty(person?.id, 20) && nonempty(person?.name, 50)) ||
+            new Set(body.people.map((person) => person.id.trim().toLowerCase())).size !== body.people.length) {
+          return invalidBooking("請填寫 6 到 20 位不同使用人的完整資料。");
+        }
+        const conflict = calendar.bookings.some((entry) => {
+          const [a, z] = entry.time.split("~").map(validTime);
+          return a !== null && z !== null && start < z && end > a;
+        });
+        if (conflict) return refusedBooking("這個時段已被預約，請選擇其他時間。");
+        discussionBookings.push({ date, time: `${body.start}~${body.end}` });
+        saveSession();
         return { status: 200, body: { ok: true, message: "示範：討論室預約已送出，等待審核。" } };
       }
-      const id = String(Date.now());
-      carrelBookings = [...carrelBookings, carrelBooking(id, body.date, body.room, CARREL_SLOTS[Number(body.slot) - 2])];
+      const slot = CARREL_SLOTS[Number(body.slot) - 2];
+      if (!CARREL_ROOMS.includes(body.room) || !["2", "3", "4"].includes(body.slot) || !validEmail(body.altEmail) ||
+          (body.endDate && body.endDate !== date)) return invalidBooking("學生一次只能預約一個時段；請選擇有效研究小間並填寫備用電子郵件。");
+      if (Number(body.room) > 3 && date !== today) return refusedBooking("4 到 7 號保留給教師與研究生，當天有空才開放學生使用。");
+      if (calendar.bookings.some((entry) => entry.room === body.room && entry.time === slot) ||
+          carrelBookings.some((entry) => entry.date === date)) return refusedBooking("這個時段已被預約，或當天已有你的研究小間預約。");
+      carrelBookings.push(carrelBooking(String(nextCarrelId++), date, body.room, slot));
+      saveSession();
       return { status: 200, body: { ok: true, message: "示範：研究小間預約已送出，等待審核。", bookings: publicBookings() } };
     }
     if (p === "/api/library/rooms/cancel") {
-      carrelBookings = carrelBookings.filter((entry) => entry.id !== body?.id);
+      if (!carrelBookings.some((entry) => entry.id === body?.id && entry.date > today)) return failure(404, "LIBRARY_BOOKING_INVALID", "找不到可以取消的預約，學校只開放取消明天以後的預約。");
+      carrelBookings = carrelBookings.filter((entry) => entry.id !== body.id);
+      saveSession();
       return { status: 200, body: { ok: true, message: "示範：已取消預約。", bookings: publicBookings() } };
     }
 
@@ -856,10 +983,9 @@ export function createLibraryMockHandler() {
 
     if (p === "/api/library/favorites" && method === "POST") {
       const id = String(body?.id || "").trim();
-      if (!id || !body?.title) {
-        return { status: 400, body: { error: "無效的館藏收藏項目。" } };
-      }
-      const nextItem = toFavSnapshot({ ...body, id, savedAt: new Date().toISOString() });
+      const book = byId.get(id);
+      if (!book) return failure(400, "DEMO_INVALID_FAVORITE", "無效的館藏收藏項目。");
+      const nextItem = toFavSnapshot(book);
       const next = [nextItem, ...favorites.filter((item) => item.id !== id)];
       saveDemoFavorites(next);
       return { status: 200, body: { ok: true, item: nextItem, items: next } };
@@ -867,7 +993,8 @@ export function createLibraryMockHandler() {
 
     const favDeleteMatch = method === "DELETE" && p.match(/^\/api\/library\/favorites\/([^/]+)$/);
     if (favDeleteMatch) {
-      const id = decodeURIComponent(favDeleteMatch[1]);
+      const id = favDeleteMatch[1];
+      if (!byId.has(id)) return failure(400, "DEMO_INVALID_FAVORITE", "無效的館藏收藏項目。");
       const next = favorites.filter((item) => item.id !== id);
       saveDemoFavorites(next);
       return { status: 200, body: { ok: true, removed: next.length !== favorites.length, items: next } };
@@ -895,7 +1022,9 @@ export function createLibraryMockHandler() {
           if (field === "TITLE") return b.title.toLowerCase().includes(q);
           if (field === "AUTHOR") return b.author.toLowerCase().includes(q);
           if (field === "SUBJECT") return b.subjects.some((s) => s.toLowerCase().includes(q)) || b.topic[1].toLowerCase().includes(q);
-          if (field === "ISBN") return b.isbn.toLowerCase().includes(q);
+          if (field === "ISBN") return String(b.isbn || "").toLowerCase().includes(q);
+          if (field === "JOURNAL") return String(b.journal || "").toLowerCase().includes(q);
+          if (field === "ISSN") return String(b.issn || "").toLowerCase().includes(q);
           return `${b.title} ${b.author} ${b.isbn} ${b.subjects.join(" ")} ${b.topic[1]} ${b.publisher}`.toLowerCase().includes(q);
         });
       }
@@ -920,7 +1049,7 @@ export function createLibraryMockHandler() {
 
       const totalResults = filtered.length;
       const totalPages = Math.max(1, Math.ceil(totalResults / pageSize));
-      const page = Math.min(totalPages, Math.max(1, Number(url.searchParams.get("page")) || 1));
+      const page = Math.min(totalPages, Math.max(1, Math.trunc(Number(url.searchParams.get("page"))) || 1));
       const start = (page - 1) * pageSize;
       const pageItems = filtered.slice(start, start + pageSize);
 
@@ -939,7 +1068,7 @@ export function createLibraryMockHandler() {
           totalResults,
           truncated: false,
           facetsPending: false,
-          facets: computeFacets(filtered.length ? filtered : catalog),
+          facets: computeFacets(filtered),
           items: pageItems,
         },
       };
@@ -959,7 +1088,7 @@ export function createLibraryMockHandler() {
 
     if (p === "/api/library/catalog/item") {
       const itemPath = url.searchParams.get("path") || "";
-      const id = itemPath.match(/(\d+)/)?.[1];
+      const id = itemPath.match(/^\/demo\/bib\/(99\d{10})$/)?.[1];
       const hit = byId.get(id);
       if (!hit) return { status: 404, body: { error: "找不到示範館藏條目。" } };
       return {
@@ -977,7 +1106,7 @@ export function createLibraryMockHandler() {
 
     if (p === "/api/library/catalog/marc") {
       const rawId = url.searchParams.get("id") || url.searchParams.get("path") || "";
-      const id = rawId.match(/(\d+)/)?.[1];
+      const id = rawId.match(/^(?:\/demo\/bib\/)?(99\d{10})$/)?.[1];
       const hit = byId.get(id);
       if (!hit) return { status: 404, body: { error: "找不到示範 MARC 紀錄。" } };
       const entries = [
