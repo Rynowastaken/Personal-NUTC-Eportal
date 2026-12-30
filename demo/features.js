@@ -53,7 +53,7 @@ import OpenCC from "opencc-js";
 
   function renderProfile() {
     $("demoUsername").textContent = state.username;
-    $("demoAvatarInitial").textContent = state.username.slice(0,1).toUpperCase();
+    $("demoAvatarInitial").hidden = !!state.avatar;
     $("demoAvatarImage").hidden = !state.avatar;
     if (state.avatar) $("demoAvatarImage").src = state.avatar;
     else $("demoAvatarImage").removeAttribute("src");
@@ -95,6 +95,8 @@ import OpenCC from "opencc-js";
     const scheme = schemes.find(item => item[0] === state.scheme) || schemes[0];
     const generated = schemePalette(scheme, state.colorfulness, state.themeBrightness);
     document.documentElement.style.setProperty("--demo-primary", generated.primary);
+    document.documentElement.style.setProperty("--primary-soft", "color-mix(in srgb, var(--demo-primary) 14%, transparent)");
+    document.documentElement.style.setProperty("--primary-ring", "color-mix(in srgb, var(--demo-primary) 42%, transparent)");
     $("demoColorfulness").value = String(state.colorfulness);
     $("demoColorfulnessValue").textContent = state.colorfulness.toFixed(2);
     syncFeatureRange($("demoColorfulness"));

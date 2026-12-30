@@ -9,6 +9,9 @@
   <link rel="icon" href="../public/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./features.css">
+  <link rel="stylesheet" href="../public/tile-wall.css">
+  <link rel="stylesheet" href="../public/dashboard.css">
+  <link rel="stylesheet" href="./dashboard-parity.css">
   <link rel="stylesheet" href="../public/icons.css">
   <script type="module" src="./icons.js"></script>
   <script type="module" src="./today.js"></script>
@@ -23,14 +26,13 @@
     <div class="backdrop-shade"></div>
   </div>
   <div class="page-shell">
-    <header class="topbar">
-      <a class="brand" href="./" aria-label="NUTC Portal demo home">
-        <span class="brand-icon"><i class="icon" data-icon="graduation-cap"></i></span>
-        <span><strong>NUTC Portal</strong><small>Personal Campus Dashboard</small></span>
-      </a>
+    <header id="portalHeader" class="topbar">
+      <div class="brand">
+        <button type="button" class="avatar-button icon-tile" id="demoAccountButton" aria-label="編輯示範使用者" title="帳戶設定"><span id="demoAvatarInitial"><i class="icon" data-icon="graduation-cap"></i></span><img id="demoAvatarImage" alt="" hidden></button>
+        <a class="brand-copy" href="./" aria-label="NUTC Portal demo home"><small>國立臺中科技大學</small><strong>NUTC Portal</strong></a>
+      </div>
       <div class="header-actions">
         <button type="button" class="demo-pill demo-status-trigger" id="demoServerButton" commandfor="demoServerDialog" command="show-modal" aria-label="開啟模擬 Server 狀態"><span class="status-dot"></span> DEMO<span class="demo-pill-wide"> MODE</span></button>
-        <button type="button" class="avatar-button" id="demoAccountButton" aria-label="編輯示範使用者" title="帳戶設定"><span id="demoAvatarInitial">D</span><img id="demoAvatarImage" alt="" hidden></button>
         <button type="button" class="icon-button" id="settingsButton" aria-label="開啟外觀設定" title="外觀設定">
           <i class="icon" data-icon="settings"></i>
         </button>
@@ -38,11 +40,11 @@
     </header>
 
     <main>
-      <section class="welcome" aria-label="歡迎">
-        <h1>Welcome: <span id="demoUsername">Demo User</span></h1>
-        <div class="demo-quote-row"><p id="demoWelcomeSubtitle" lang="zh-Hant">你的校園日常，一眼掌握。</p>
-          <button type="button" id="demoQuoteRefresh" class="mini-icon-button" hidden title="換一句一言" aria-label="換一句一言"><i class="icon" data-icon="refresh"></i></button></div>
-        <div class="demo-quote-credits" id="demoQuoteCredits" hidden>
+      <section class="portal-welcome" aria-label="歡迎">
+        <h1 class="portal-welcome-title"><span class="claude-spark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7"/></svg></span> hello, <span id="demoUsername">Demo User</span></h1>
+        <div class="demo-quote-row portal-hitokoto"><p id="demoWelcomeSubtitle" class="portal-welcome-subtitle" lang="zh-Hant">你的校園日常，一眼掌握。</p>
+          <button type="button" id="demoQuoteRefresh" class="mini-icon-button portal-hitokoto-refresh" hidden title="換一句一言" aria-label="換一句一言"><i class="icon" data-icon="refresh"></i></button></div>
+        <div class="demo-quote-credits portal-hitokoto-meta" id="demoQuoteCredits" hidden>
           <span id="demoQuoteSpeakerRow">角色／作者：<strong id="demoQuoteSpeaker"></strong></span>
           <span id="demoQuoteSourceRow">出處／作品：<strong id="demoQuoteSource"></strong></span>
           <a id="demoQuoteLink" href="https://hitokoto.cn/" target="_blank" rel="noopener noreferrer">一言來源</a>
@@ -60,91 +62,87 @@
           <span class="live-tile-face"><span class="next-class-row"><strong id="nextClassName" class="live-tile-value">載入示範課表</strong><strong id="nextClassRoom" class="live-tile-value next-class-room"></strong></span><span id="nextClassMeta" class="live-tile-meta">示範資料</span></span>
         </button>
         <button id="absenceCountTile" type="button" class="live-tile glass-pane" aria-describedby="absenceCountMeta">
-          <span class="live-tile-label"><span>缺曠</span><i class="icon" data-icon="clipboard-check"></i></span>
+          <span class="live-tile-label"><span>缺曠</span><i class="icon" data-icon="clipboard-list"></i></span>
           <span class="live-tile-face"><strong id="absenceCountValue" class="live-tile-number">–</strong><span id="absenceCountMeta" class="live-tile-meta">模擬統計</span></span>
         </button>
         <div id="todayTile" class="live-tile glass-pane" role="group" aria-label="今天日期">
-          <span class="live-tile-label"><span id="todayWeekday">今天</span><i class="icon" data-icon="calendar"></i></span>
+          <span class="live-tile-label"><span id="todayWeekday">今天</span><i class="icon" data-icon="calendar-days"></i></span>
           <span><strong id="todayDate" class="live-tile-number">–</strong><span id="todayMeta" class="live-tile-meta">今日課程</span></span>
         </div>
       </section>
 
-      <section id="demoServicesSection" class="section" aria-labelledby="servicesHeading">
+      <section id="demoServicesSection" class="section module-section" aria-labelledby="servicesHeading">
         <div class="section-heading section-heading-actions">
-          <div><h2 id="servicesHeading">校務系統</h2></div>
+          <div><h2 class="wall-heading" id="servicesHeading">校務系統</h2></div>
           <button type="button" class="glass-button demo-modules-toggle" id="toggleDemoModules" aria-expanded="false" aria-controls="demoMoreModules">
             <span id="toggleDemoModulesLabel">顯示全部 (16)</span>
             <span id="toggleDemoModulesIcon" aria-hidden="true"><i class="icon" data-icon="chevron-down"></i></span>
           </button>
         </div>
         <div id="demoPrimaryModules" class="module-grid tile-wall tile-wall--doors tile-wall--fill">
-          <a class="module-card" href="./ais.html" data-service="student" style="--accent: 218 184 125">
-            <span class="module-icon"><i class="icon" data-icon="graduation-cap"></i></span>
-            <span class="module-copy"><strong>學生管理</strong><small>課表、學籍與學生資訊</small></span>
-            <span class="module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <a class="dashboard-module-card wall-tile module-card" href="./ais.html" data-service="student" style="--accent: 218 184 125">
+            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="graduation-cap"></i></span>
+            <span class="module-copy"><strong class="dashboard-module-title">學生管理</strong><small class="dashboard-module-description">課表、學籍與學生資訊</small></span>
+            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
           </a>
-          <button class="module-card" type="button" data-service="mail" style="--accent: 108 196 199">
-            <span class="module-icon"><i class="icon" data-icon="mail"></i></span>
-            <span class="module-copy"><strong>WebMail</strong><small>校務信箱與通知</small></span>
-            <span class="module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <button class="dashboard-module-card wall-tile module-card" type="button" data-service="mail" style="--accent: 108 196 199">
+            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="mail"></i></span>
+            <span class="module-copy"><strong class="dashboard-module-title">WebMail</strong><small class="dashboard-module-description">校務信箱與通知</small></span>
+            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
           </button>
-          <button class="module-card" type="button" data-service="events" style="--accent: 114 173 111">
-            <span class="module-icon"><i class="icon" data-icon="clipboard-check"></i></span>
-            <span class="module-copy"><strong>活動報名</strong><small>活動、報名與投票</small></span>
-            <span class="module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <button class="dashboard-module-card wall-tile module-card" type="button" data-service="events" style="--accent: 114 173 111">
+            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="clipboard-check"></i></span>
+            <span class="module-copy"><strong class="dashboard-module-title">活動報名</strong><small class="dashboard-module-description">活動、報名與投票</small></span>
+            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
           </button>
-          <button class="module-card" type="button" data-service="learning" style="--accent: 242 112 132">
-            <span class="module-icon"><i class="icon" data-icon="route"></i></span>
-            <span class="module-copy"><strong>學習歷程</strong><small>EP 學習歷程與成果</small></span>
-            <span class="module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <button class="dashboard-module-card wall-tile module-card" type="button" data-service="learning" style="--accent: 242 112 132">
+            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="route"></i></span>
+            <span class="module-copy"><strong class="dashboard-module-title">學習歷程</strong><small class="dashboard-module-description">EP 學習歷程與成果</small></span>
+            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
           </button>
-          <a class="module-card" href="./tronclass.html" data-service="tron" style="--accent: 117 189 178">
-            <span class="module-icon"><i class="icon" data-icon="book-check"></i></span>
-            <span class="module-copy"><strong>TronClass</strong><small>課程、教材、作業與測驗</small></span>
-            <span class="module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <a class="dashboard-module-card wall-tile module-card" href="./tronclass.html" data-service="tron" style="--accent: 117 189 178">
+            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="book-check"></i></span>
+            <span class="module-copy"><strong class="dashboard-module-title">TronClass</strong><small class="dashboard-module-description">課程、教材、作業與測驗</small></span>
+            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
           </a>
-          <a class="module-card" href="./library.html" data-service="library" style="--accent: 218 184 125">
-            <span class="module-icon"><i class="icon" data-icon="library"></i></span>
-            <span class="module-copy"><strong>圖書館系統</strong><small>館藏查詢與電子資源</small></span>
-            <span class="module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <a class="dashboard-module-card wall-tile module-card" href="./library.html" data-service="library" style="--accent: 218 184 125">
+            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="library"></i></span>
+            <span class="module-copy"><strong class="dashboard-module-title">圖書館系統</strong><small class="dashboard-module-description">館藏查詢與電子資源</small></span>
+            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
           </a>
         </div>
         <div id="demoMoreModules" class="module-grid tile-wall tile-wall--doors demo-more-modules" hidden></div>
       </section>
 
-      <section class="section shortcuts-section" aria-labelledby="shortcutsHeading">
-        <div class="section-heading section-heading-actions">
-          <div><h2 id="shortcutsHeading">自訂捷徑</h2><p class="section-subtitle">釘選常用網頁，僅儲存在這台裝置的瀏覽器。</p></div>
-          <button type="button" class="glass-button" id="manageShortcuts"><i class="icon" data-icon="plus"></i> 新增 / 管理捷徑</button>
-        </div>
-        <div class="module-grid tile-wall tile-wall--doors" id="shortcutGrid"></div>
-      </section>
-
-      <section class="section dashboard-section" aria-labelledby="scheduleHeading">
-        <div class="dashboard-grid">
-          <section class="dashboard-pane">
-            <div class="section-heading">
-              <div><h2 id="scheduleHeading">本週課表</h2><p class="section-subtitle" id="scheduleMeta">示範課表 · 模擬資料</p><p id="demoCalendarNote" class="calendar-note">示範校曆 · <span id="demoProgramLabel">日間部</span></p></div>
-              <button class="glass-button refresh-button" type="button" id="refreshSchedule"><i class="icon" data-icon="refresh"></i> 更新</button>
+      <section id="studentOverviewGrid" class="dashboard-grid" aria-label="課表、缺曠與自訂捷徑">
+          <section id="customLinksSection" class="dashboard-pane shortcuts-section" aria-labelledby="shortcutsHeading">
+            <div class="section-heading section-heading-actions">
+              <div><h2 class="wall-heading" id="shortcutsHeading">自訂捷徑</h2><p class="wall-heading-meta">釘選常用網頁，僅儲存在這台裝置的瀏覽器。</p></div>
+              <button type="button" class="glass-button portal-button" id="manageShortcuts"><i class="icon" data-icon="plus"></i> 新增 / 管理捷徑</button>
             </div>
-            <div class="panel schedule-panel">
+            <div class="module-grid tile-wall tile-wall--doors" id="shortcutGrid"></div>
+          </section>
+          <section class="dashboard-pane" id="classScheduleSection">
+            <div class="section-heading">
+              <div><h2 class="wall-heading" id="scheduleHeading">本週課表</h2><p class="wall-heading-meta" id="scheduleMeta">示範課表 · 模擬資料</p><p id="demoCalendarNote" class="calendar-note" hidden>示範校曆 · <span id="demoProgramLabel">日間部</span></p></div>
+              <button class="glass-button portal-button refresh-button" type="button" id="refreshSchedule"><i class="icon" data-icon="refresh"></i> 更新</button>
+            </div>
+            <div class="panel schedule-panel dashboard-overview-glass">
               <div class="schedule-scroll"><table class="schedule-table" id="scheduleTable" aria-label="示範週課表"></table></div>
-              <div class="panel-footer"><span class="sample-dot"></span> 示範資料，非真實課表</div>
             </div>
           </section>
-          <section class="dashboard-pane">
+          <section class="dashboard-pane" id="absenceListSection">
             <div class="section-heading">
-              <div><h2>缺曠紀錄</h2><p class="section-subtitle" id="absenceMeta">模擬統計 · 本學期</p></div>
-              <button class="glass-button refresh-button" type="button" id="refreshAbsence"><i class="icon" data-icon="refresh"></i> 更新</button>
+              <div><h2 class="wall-heading">缺曠紀錄</h2><p class="wall-heading-meta" id="absenceMeta">模擬統計 · 本學期</p></div>
+              <button class="glass-button portal-button refresh-button" type="button" id="refreshAbsence"><i class="icon" data-icon="refresh"></i> 更新</button>
             </div>
-            <div class="panel absence-panel">
-              <p class="panel-label">本學期示範紀錄</p><div class="absence-filters" role="group" aria-label="缺曠紀錄篩選"><button type="button" data-demo-absence="all" aria-pressed="true">全部</button><button type="button" data-demo-absence="leave" aria-pressed="false">請假</button><button type="button" data-demo-absence="absent" aria-pressed="false">缺席</button></div>
-              <div class="absence-stats"><div><strong>0</strong><span>缺席</span></div><div><strong>1</strong><span>請假</span></div><div><strong>0</strong><span>遲到</span></div></div>
+            <div class="panel absence-panel dashboard-overview-glass">
+              <div class="absence-filters" role="group" aria-label="缺曠紀錄篩選"><button type="button" data-demo-absence="all" aria-pressed="true">全部</button><button type="button" data-demo-absence="leave" aria-pressed="false">請假</button><button type="button" data-demo-absence="absent" aria-pressed="false">缺席</button></div>
+              <p class="absence-summary">事假 <strong>1</strong> <span>· 本學期示範紀錄</span></p>
               <div id="demoAbsenceEvents"><div class="attendance-event"><span class="event-dot"></span><div><strong>已核准請假</strong><small>10/15 · 事假 · 1 節（範例）</small></div></div></div>
               <div class="panel-footer"><span class="sample-dot"></span> 僅供功能展示</div>
             </div>
           </section>
-        </div>
       </section>
     </main>
     <footer class="footer"><span>NUTC Portal · Static interactive demo</span><span>Not affiliated with or connected to NUTC systems</span></footer>

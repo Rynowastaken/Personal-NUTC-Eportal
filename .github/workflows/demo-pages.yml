@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - "demo/**"
+      - "public/dashboard.css"
+      - "public/dashboard-cards.js"
+      - "public/tile-wall.css"
+      - "public/today-tiles.js"
+      - "public/fonts/**"
       - "public/hub-core.js"
       - "public/icons.js"
       - "public/icons.css"
@@ -22,6 +27,11 @@ on:
   pull_request:
     paths:
       - "demo/**"
+      - "public/dashboard.css"
+      - "public/dashboard-cards.js"
+      - "public/tile-wall.css"
+      - "public/today-tiles.js"
+      - "public/fonts/**"
       - "public/hub-core.js"
       - "public/icons.js"
       - "public/icons.css"

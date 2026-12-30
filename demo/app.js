@@ -1,3 +1,4 @@
+import { createDashboardModuleCard } from "../public/dashboard-cards.js";
 (() => {
   "use strict";
 
@@ -178,31 +179,21 @@
       return;
     }
     for (const item of state.shortcuts.filter(entry => entry.pinned !== false)) {
-      const card = document.createElement("a");
-      card.className = "module-card";
-      card.style.setProperty("--accent", "218 184 125");
+      let descriptionText;
+      try { descriptionText = new URL(item.url).hostname; }
+      catch { descriptionText = "外部連結"; }
+      const card = createDashboardModuleCard({
+        tag: "a", accent: "var(--primary)", iconName: "link",
+        titleText: item.name, descriptionText, trailingIcon: "external-link",
+      });
+      card.classList.add("module-card");
       card.href = item.url;
       card.target = "_blank";
       card.rel = "noopener noreferrer";
       card.title = "在新分頁開啟：" + item.url;
-
-      const icon = document.createElement("span");
-      icon.className = "module-icon";
-      icon.append(svg("link"));
-      const copy = document.createElement("span");
-      copy.className = "module-copy";
-      const title = document.createElement("strong");
-      title.textContent = item.name;
-      const description = document.createElement("small");
-      try { description.textContent = new URL(item.url).hostname; }
-      catch { description.textContent = "外部連結"; }
-      copy.append(title, description);
-      const arrow = document.createElement("span");
-      arrow.className = "module-arrow";
-      arrow.append(svg("external"));
-      card.append(icon, copy, arrow);
       grid.append(card);
     }
+    window.NutcIcons.render(grid);
   }
   let editingShortcut = -1;
   function resetShortcutEdit() {
@@ -329,11 +320,18 @@
     const count = academicProgram === "weekend" ? 2 : 5;
     const table = $("scheduleTable");
     table.replaceChildren();
+    table.style.setProperty("--day-count", String(count));
+    const colGroup = document.createElement("colgroup");
+    const periodCol = document.createElement("col"); periodCol.className = "period-column";
+    colGroup.append(periodCol);
+    for (let day=0;day<count;day++) colGroup.append(document.createElement("col"));
+    table.append(colGroup);
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
     const first = document.createElement("th");
     first.scope = "col";
-    first.textContent = "節";
+    first.textContent = "";
+    first.setAttribute("aria-label", "節次");
     headRow.append(first);
     for (let day = 0; day < count; day++) {
       const date = new Date(firstDay.valueOf() + day * 86_400_000);
@@ -350,25 +348,47 @@
     thead.append(headRow);
     const tbody = document.createElement("tbody");
     const activePeriods = academicProgram === "evening" ? EVENING_PERIODS : PERIODS;
+    const offset = academicProgram === "weekend" ? 5 : 0;
+    const nowMinutes = parts.hour * 60 + parts.minute;
+    const minutes = val => { const [h,m] = val.split(":").map(Number); return h*60+m; };
+    const courseKeys = Object.keys(COURSES);
+    const activePeriodIndices = activePeriods.map((_,i)=>i).filter(i=>courseKeys.some(k=>Number(k.split("-")[1])===i));
+    const nextPeriod = activePeriodIndices.find(i=>COURSES[(dayIndex-offset)+"-"+i] && minutes(activePeriods[i][0])>nowMinutes);
     activePeriods.forEach(([start, end], period) => {
+      if (!activePeriodIndices.includes(period)) return;
       const tr = document.createElement("tr");
       const th = document.createElement("th");
       th.scope = "row";
       th.textContent = String(period + 1);
       const time = document.createElement("small");
-      time.textContent = start + "–" + end;
+      time.className = "schedule-time";
+      time.textContent = start;
+      th.title = "第 " + (period+1) + " 節 " + start + "–" + end;
       th.append(time);
       tr.append(th);
       for (let day = 0; day < count; day++) {
         const td = document.createElement("td");
+        if(day + offset === dayIndex) td.classList.add("today");
         const course = COURSES[day + "-" + period];
         if (course) {
           const block = document.createElement("div");
-          block.className = "course";
+          block.className = "course schedule-block";
+          const courseDay=day+offset;
+          const startMinutes=minutes(start), endMinutes=minutes(end);
+          const now=courseDay===dayIndex && nowMinutes>=startMinutes && nowMinutes<=endMinutes;
+          const past=courseDay<dayIndex || courseDay===dayIndex && nowMinutes>endMinutes;
+          if(now) block.dataset.state="now";
+          else if(past) block.dataset.state="past";
+          else if(courseDay===dayIndex&&period===nextPeriod) block.dataset.state="next";
+          const tones=["--primary","--accent","--secondary","--course-blue","--course-green"];
+          const toneIndex=Array.from(course[0]).reduce((sum,ch)=>sum+ch.codePointAt(0),0)%tones.length;
+          block.style.setProperty("--block-accent","var("+tones[toneIndex]+")");
+          block.title=course.join(" · ")+" · "+start+"–"+end;
           const title = document.createElement("strong");
           title.textContent = course[0];
           const detail = document.createElement("small");
-          detail.textContent = course[1];
+          detail.className = "schedule-block-meta";
+          detail.textContent = course[1].split(" · ")[0];
           block.append(title, detail);
           td.append(block);
         }
@@ -377,10 +397,13 @@
       tbody.append(tr);
     });
     table.append(thead, tbody);
+    const scroller = table.parentElement;
+    if (window.matchMedia("(max-width: 639px)").matches && dayIndex>=offset && dayIndex<offset+count) {
+      scroller.scrollLeft = (dayIndex-offset)*104;
+    }
     const label = { day: "日間部", evening: "進修部夜間班", weekend: "進修部假日班" }[academicProgram];
     $("scheduleMeta").textContent = label + " · 示範資料 · 更新 " + taipeiClock() + "（台灣時間）";
     // Feed the shared live tiles the same sample blocks, in Monday-based days.
-    const offset = academicProgram === "weekend" ? 5 : 0;
     const blocks = Object.entries(COURSES).map(([key, [name, detail]]) => {
       const [day, period] = key.split("-").map(Number);
       const [room = "", teacher = ""] = String(detail).split(" · ");
@@ -500,35 +523,20 @@
 
   let demoModulesExpanded = false;
   function buildDemoServiceNode(item, { isPinned, canUnpin }) {
-    const card = document.createElement(item.demoHref ? "a" : "button");
-    card.className = "module-card";
+    const card = createDashboardModuleCard({
+      tag: item.demoHref ? "a" : "button", accent: "var(--primary)",
+      iconName: item.icon, titleText: item.name, descriptionText: item.subtitle,
+    });
+    card.classList.add("module-card");
     if (item.demoHref) card.href = item.demoHref;
-    else card.type = "button";
     card.dataset.service = item.id;
-    card.style.setProperty("--accent", item.accent);
-
-    const icon = document.createElement("span");
-    icon.className = "module-icon";
-    icon.append(svg(item.icon));
-    const copy = document.createElement("span");
-    copy.className = "module-copy";
-    const title = document.createElement("strong");
-    title.textContent = item.name;
-    const sub = document.createElement("small");
-    sub.textContent = item.subtitle;
-    copy.append(title, sub);
-    const arrow = document.createElement("span");
-    arrow.className = "module-arrow";
-    arrow.append(svg("arrow-right"));
-    card.append(icon, copy, arrow);
-
     if (!demoModulesExpanded) return card;
 
     const slot = document.createElement("div");
-    slot.className = "demo-module-slot";
+    slot.className = "demo-module-slot module-tile-slot";
     const pin = document.createElement("button");
     pin.type = "button";
-    pin.className = "demo-pin-btn";
+    pin.className = "demo-pin-btn module-pin-btn";
     pin.setAttribute("aria-pressed", String(isPinned));
     pin.disabled = isPinned && !canUnpin;
     const label = isPinned
@@ -564,6 +572,7 @@
     const canUnpin = pinnedItems.length > 1;
 
     section?.classList.toggle("demo-modules-expanded", demoModulesExpanded);
+    section?.classList.toggle("modules-expanded", demoModulesExpanded);
     toggle.setAttribute("aria-expanded", String(demoModulesExpanded));
     if (label) {
       label.textContent = demoModulesExpanded
@@ -585,6 +594,7 @@
         ? unpinnedItems.map((item) => buildDemoServiceNode(item, { isPinned: false, canUnpin }))
         : []),
     );
+    window.NutcIcons.render(section || document);
   }
 
   $("toggleDemoModules")?.addEventListener("click", () => {

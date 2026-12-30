@@ -69,13 +69,24 @@ test("custom links reject unsafe URLs and accept https/http addresses", () => {
   }
 });
 
-test("responsive glass cards have explicit rounded outlines without duplicate edge layers", () => {
-  assert.match(css, /\.module-card\s*\{[\s\S]*?border-radius: 6px;[\s\S]*?border: 1px solid rgba/);
-  assert.match(css, /\.module-icon\s*\{[^\}]*border-radius: 4px;/);
-  assert.match(css, /\.module-arrow\s*\{[^\}]*border-radius: 4px;/);
-  assert.match(css, /background-clip: padding-box/);
-  assert.doesNotMatch(css, /\.module-card::before/);
-  assert.match(css, /@media\(max-width: 600px\)/);
+test("demo doors reuse production card markup, tile, dashboard and icon styles", async () => {
+  for (const file of ["public/tile-wall.css", "public/dashboard.css", "public/icons.css"]) {
+    assert.ok(html.includes('href="../' + file + '"'), "Missing production stylesheet: " + file);
+  }
+  assert.match(script, /import\s*\{\s*createDashboardModuleCard\s*\}\s*from\s*"..\/public\/dashboard-cards.js"/);
+  const sharedCards = await read("public/dashboard-cards.js");
+  const sharedCSS = await read("public/dashboard.css");
+  const parity = await read("demo/dashboard-parity.css");
+  assert.match(sharedCards, /dashboard-module-card wall-tile/);
+  assert.match(sharedCSS, /\.dashboard-module-card\s*\{\s*border-radius: 6px/);
+  assert.match(sharedCSS, /min-height: 60px !important/);
+  assert.match(parity, /grid-template-columns:repeat\(6,minmax\(0,1fr\)\)/);
+  assert.match(parity, /min-height:56px/);
+  assert.match(parity, /position:sticky;left:0/);
+  assert.match(script, /block\.dataset\.state="now"/);
+  assert.match(script, /block\.dataset\.state="past"/);
+  assert.match(script, /block\.dataset\.state="next"/);
+  assert.doesNotMatch(css, /fonts\.googleapis\.com/);
   assert.match(css, /@media\(prefers-reduced-motion: reduce\)/);
 });
 
