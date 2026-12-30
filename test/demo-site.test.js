@@ -127,7 +127,11 @@ test("interactive AIS, TronClass, and Library demo hubs are wired with fake offl
     const bootJs = await read(`demo/${hub}-boot.js`);
     const dataJs = await read(`demo/demo-data-${hub}.js`);
     assert.match(hubHtml, new RegExp(`<script type="module" src="\\./${hub}-entry\\.js"><\\/script>`));
-    assert.match(entryJs, new RegExp(`demo-hub-chrome\\.css`));
+    // Shared styles are consolidated per hub to preserve the production order
+    // after Vite bundles assets. TronClass injects its core CSS at runtime.
+    const styles = hub === "tronclass" ? bootJs : await read(`demo/${hub}-styles.css`);
+    assert.match(styles, /demo-hub-chrome\.css/);
+    assert.ok(styles.indexOf("hub-glass.css") < styles.indexOf("icons.css"), "production glass/icon cascade");
     assert.match(entryJs, new RegExp(`\\./${hub}-boot\\.js`));
     assert.match(entryJs, new RegExp(`\\.\\./public/${hub}\\.js`));
     assert.match(bootJs, /initDemoHub\(/);

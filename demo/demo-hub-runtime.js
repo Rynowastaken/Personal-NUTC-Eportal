@@ -1,116 +1,58 @@
-// Static GitHub Pages runtime for demo hubs: injects theme defaults synced with
-// Dashboard settings, renders the top hub switcher ribbon, intercepts external links,
-// and routes every hub API request strictly to an in-browser fixture handler.
+// Shared offline hub runtime. The actual production components own the chrome;
+// demo only adds a compact label, fictional APIs, and browser-local appearance.
+import { applyDemoPalette, defaults, normalizeSettings } from "./dashboard-theme.js";
 
-const DEFAULT_TOKENS = {
-  "--foreground": "#f7f1f6",
-  "--muted": "rgba(247,241,246,.56)",
-  "--faint": "rgba(247,241,246,.38)",
-  "--primary": "#f0a8c8",
-  "--accent": "#e8b86d",
-  "--secondary": "#51314a",
-  "--danger": "#f07178",
-  "--primary-soft": "rgba(240,168,200,.14)",
-  "--primary-ring": "rgba(240,168,200,.42)",
-  "--control-bg": "#f0a8c8",
-  "--control-border": "rgba(240,168,200,.72)",
-  "--control-text": "#17121b",
-  "--control-hover-bg": "#e8b86d",
-  "--control-hover-border": "rgba(232,184,109,.78)",
-  "--control-hover-text": "#17121b",
-};
-
-const SCHEMES = {
-  tonalSpot: 343,
-  vibrant: 338,
-  expressive: 274,
-  fidelity: 345,
-  content: 326,
-  monochrome: 0,
-  neutral: 320,
-  rainbow: 200,
-  fruitSalad: 42,
-};
-
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const STORAGE_KEY = "nutc-portal-demo-features-v1";
+const DEFAULT_BACKDROP = "radial-gradient(ellipse 72% 48% at 12% -6%, rgba(240,168,200,.16), transparent 66%), radial-gradient(ellipse 54% 44% at 88% 4%, rgba(232,184,109,.09), transparent 68%), linear-gradient(180deg, #17121b 0%, #100d13 58%, #09080a 100%)";
+let initialized = false;
 
 function applyDemoTheme() {
-  const root = document.documentElement;
-  for (const [name, value] of Object.entries(DEFAULT_TOKENS)) {
-    root.style.setProperty(name, value);
-  }
+  let state = {};
   try {
-    const saved = JSON.parse(localStorage.getItem("nutc-portal-demo-features-v1") || "null");
-    if (!saved || typeof saved !== "object") return;
-    const hue = Object.prototype.hasOwnProperty.call(SCHEMES, saved.scheme)
-      ? SCHEMES[saved.scheme]
-      : SCHEMES.tonalSpot;
-    const colorfulness = Number.isFinite(saved.colorfulness) ? clamp(saved.colorfulness, 0.5, 1.5) : 1;
-    const brightness = Number.isFinite(saved.themeBrightness) ? clamp(saved.themeBrightness, 0.5, 1.5) : 1;
-    const sat = saved.scheme === "monochrome" ? 0 : colorfulness * (saved.scheme === "neutral" ? 22 : 57);
-    const light = clamp(Math.round(74 * brightness), 35, 92);
-    const primary = `hsl(${hue} ${sat}% ${light}%)`;
-    const soft = `hsl(${hue} ${sat}% ${light}% / 0.14)`;
-    const ring = `hsl(${hue} ${sat}% ${light}% / 0.42)`;
-    const secondarySat = saved.scheme === "monochrome" ? 0 : Math.min(36, Math.round(sat * 0.42));
-    const secondary = `hsl(${hue} ${secondarySat}% ${clamp(Math.round(25 * brightness), 16, 36)}%)`;
-    const accentHue = (hue + 48) % 360;
-    const accent = `hsl(${accentHue} ${saved.scheme === "monochrome" ? 0 : Math.min(68, Math.round(sat * 1.05))}% ${clamp(Math.round(72 * brightness), 45, 86)}%)`;
-
-    root.style.setProperty("--primary", primary);
-    root.style.setProperty("--primary-soft", soft);
-    root.style.setProperty("--primary-ring", ring);
-    root.style.setProperty("--secondary", secondary);
-    root.style.setProperty("--accent", accent);
-    root.style.setProperty("--control-bg", primary);
-    root.style.setProperty("--control-border", `hsl(${hue} ${sat}% ${light}% / 0.72)`);
-    root.style.setProperty("--control-hover-bg", accent);
-    root.style.setProperty("--control-hover-border", `hsl(${accentHue} ${saved.scheme === "monochrome" ? 0 : 65}% 68% / 0.78)`);
-  } catch {
-    // Ignore storage read failures in private contexts.
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) state = saved;
+  } catch { /* browser-local state is optional */ }
+  const source = Array.isArray(state.sourcePalette) && state.sourcePalette.length === 5 &&
+    state.sourcePalette.every(color => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) ? state.sourcePalette : defaults;
+  const look = normalizeSettings({ colorScheme: state.scheme, colorfulness: state.colorfulness,
+    brightness: state.themeBrightness, backgroundBrightness: state.backgroundBrightness,
+    backgroundBlur:state.backgroundBlur });
+  applyDemoPalette(document.documentElement, source, look);
+  const backdrop = document.getElementById("portalBackdrop");
+  if (!backdrop) return;
+  // Strictly browser-local images. This cannot resolve or request a production
+  // wallpaper, even if a browser's localStorage has been edited manually.
+  const bg = typeof state.background === "string" && state.background.length <= 4500000 &&
+    /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(state.background) ? state.background : "";
+  if (bg) {
+    const level = look.backgroundBrightness;
+    const darken = Math.max(0, (100 - level) / 100);
+    const brighten = Math.max(0, (level - 100) / 100);
+    const top = (0.68 + 0.30 * darken - 0.58 * brighten).toFixed(3);
+    const bottom = (0.88 + 0.11 * darken - 0.68 * brighten).toFixed(3);
+    backdrop.style.backgroundImage = 'linear-gradient(180deg,rgba(12,10,14,' + top + '),rgba(12,10,14,' + bottom + ')),radial-gradient(ellipse 80% 60% at 50% 0%,rgba(240,168,200,.14),transparent 56%),url("' + bg + '")';
+    const px = look.backgroundBlur / 100 * 24;
+    backdrop.style.filter = px ? "blur(" + px + "px)" : "";
+    backdrop.style.margin = px ? -2 * px + "px" : "";
+  } else {
+    backdrop.style.backgroundImage = DEFAULT_BACKDROP;
+    backdrop.style.filter = "";
+    backdrop.style.margin = "";
   }
 }
 
-function mountDemoRibbon(currentHub) {
-  const ribbon = document.createElement("div");
-  ribbon.className = "demo-hub-ribbon";
-  ribbon.setAttribute("role", "region");
-  ribbon.setAttribute("aria-label", "示範導覽列");
-
-  const inner = document.createElement("div");
-  inner.className = "demo-hub-ribbon-in";
-
-  const badge = document.createElement("span");
-  badge.className = "demo-hub-badge";
-  const dot = document.createElement("span");
-  dot.className = "demo-hub-dot";
-  const wide = document.createElement("span");
-  wide.className = "demo-hub-badge-wide";
-  wide.textContent = " MODE";
-  badge.append(dot, document.createTextNode("DEMO"), wide);
-
-  const nav = document.createElement("nav");
-  nav.className = "demo-hub-links";
-  nav.setAttribute("aria-label", "切換示範模組");
-
-  const items = [
-    ["home", "← Dashboard", "./index.html"],
-    ["ais", "學生管理", "./ais.html"],
-    ["tronclass", "TronClass", "./tronclass.html"],
-    ["library", "圖書館", "./library.html"],
-  ];
-
-  for (const [key, label, href] of items) {
-    const link = document.createElement("a");
-    link.href = href;
-    link.textContent = label;
-    if (key === currentHub) link.setAttribute("aria-current", "page");
-    nav.append(link);
+function mountDemoBadge() {
+  for (const header of document.querySelectorAll("header.bar .bar-in")) {
+    if (header.querySelector(".demo-hub-badge")) continue;
+    const badge = document.createElement("span");
+    badge.className = "demo-hub-badge";
+    badge.setAttribute("aria-label", "示範模式，僅使用模擬資料");
+    badge.title = "示範模式 · 僅使用模擬資料";
+    badge.textContent = "DEMO";
+    const end = header.querySelector(".bar-end");
+    if (end) header.insertBefore(badge, end);
+    else header.append(badge);
   }
-
-  inner.append(badge, nav);
-  ribbon.append(inner);
-  document.body.prepend(ribbon);
 }
 
 function createToast() {
@@ -152,14 +94,16 @@ async function readRequestBody(input, init) {
 }
 
 export function initDemoHub({ hub, fontUrl, apiHandler }) {
+  if (initialized) return;
+  initialized = true;
   applyDemoTheme();
-  mountDemoRibbon(hub);
+  mountDemoBadge();
+  window.addEventListener("storage", event => { if (!event.key || event.key === STORAGE_KEY) applyDemoTheme(); });
+  window.addEventListener("focus", applyDemoTheme);
   const showToast = createToast();
 
   globalThis.NutcTheme = {
-    init() {
-      return Promise.resolve();
-    },
+    init() { applyDemoTheme(); return Promise.resolve(); },
   };
 
   globalThis.__NUTC_DEMO__ = {
@@ -177,14 +121,18 @@ export function initDemoHub({ hub, fontUrl, apiHandler }) {
     if (link.hasAttribute("data-demo-external")) return true;
     const rawHref = link.getAttribute("href") || "";
     if (!rawHref || rawHref.startsWith("blob:")) return false;
-    return (
-      link.hasAttribute("data-classic") ||
-      rawHref.startsWith("#demo-external") ||
-      /^\/(go|library\/open)\//.test(rawHref) ||
-      rawHref.includes("nutc.edu.tw") ||
-      rawHref.includes("sirsidynix.net") ||
-      rawHref.startsWith("https://example.edu.tw")
-    );
+    if (link.hasAttribute("data-classic") || rawHref.startsWith("#demo-external")) return true;
+    if (rawHref.startsWith("#") || rawHref.startsWith("?")) return false;
+    try {
+      const target = new URL(rawHref, location.href);
+      if (target.origin !== location.origin) return true;
+      const safePages = new Set(["index.html", "ais.html", "tronclass.html", "library.html", "exam-paper.html", "access-login.html", "server-login.html", "launch.html"]);
+      const base = new URL("./", location.href).pathname;
+      const path = target.pathname;
+      // Only explicit demo routes in this site's deployment subdirectory. A
+      // root-relative /api or /auth link must never escape the static demo.
+      return !(path.startsWith(base) && safePages.has(path.slice(base.length)));
+    } catch { return true; }
   }
 
   function neutralizeBlockedAnchors(root) {
@@ -214,19 +162,24 @@ export function initDemoHub({ hub, fontUrl, apiHandler }) {
         }
       }
     }
+    mountDemoBadge();
+    for (const bar of document.querySelectorAll("header.bar")) {
+      const button = bar.querySelector(".user-btn[aria-expanded]");
+      if (button && bar.querySelector(".menu")?.hidden && button.getAttribute("aria-expanded") === "true") button.setAttribute("aria-expanded", "false");
+    }
   });
   linkObserver.observe(document.body, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["href", "data-classic", "target"],
+    attributeFilter: ["href", "data-classic", "target", "hidden"],
   });
 
   // Capture clicks on classic/external/SSO/mock-download anchors before hub listeners run.
   document.addEventListener(
     "click",
     (event) => {
-      const link = event.target.closest("a[href]");
+      const link = event.target.closest?.("a[href]");
       if (!link) return;
       const rawHref = link.getAttribute("href") || "";
       if (rawHref.startsWith("blob:")) return;
@@ -252,6 +205,7 @@ export function initDemoHub({ hub, fontUrl, apiHandler }) {
   globalThis.fetch = async (input, init = {}) => {
     const rawUrl = typeof input === "string" ? input : input?.url || "";
     const url = new URL(rawUrl, location.href);
+    if (url.origin !== location.origin) return new Response(JSON.stringify({error:"Demo does not connect to external systems"}), {status:403,headers:{"Content-Type":"application/json"}});
     const method = String(init?.method || (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET")).toUpperCase();
     const body = await readRequestBody(input, init);
     const delayMs = url.pathname.includes("/ai/ask") ? 260 : 28;

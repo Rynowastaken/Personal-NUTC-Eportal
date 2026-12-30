@@ -81,6 +81,10 @@ jobs:
           test -s demo-dist/ais.html
           test -s demo-dist/tronclass.html
           test -s demo-dist/library.html
+          test -s demo-dist/exam-paper.html
+          test -s demo-dist/access-login.html
+          test -s demo-dist/server-login.html
+          test -s demo-dist/launch.html
           test -d demo-dist/assets
 
   deploy:
