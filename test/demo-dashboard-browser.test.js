@@ -24,9 +24,10 @@ test("dashboard production-style dialogs survive destructive local-only browser 
  const browser=await chromium.launch({headless:true,executablePath,args:["--no-sandbox","--disable-background-networking"]});t.after(()=>browser.close());
  const qa=process.env.EPORTAL_DEMO_QA_DIR;if(qa)await mkdir(qa,{recursive:true});
  const featureKey="nutc-portal-demo-features-v1",dashKey="nutc-portal-demo-v1";
- for(const w of [1365,390,320]){
+ const widths=process.env.EPORTAL_DEMO_QA_WIDTHS?.split(",").map(Number)||[2621,1365,390,320];
+ for(const w of widths){
   await t.test(w+"px dashboard",async()=>{
-   const context=await browser.newContext({viewport:{width:w,height:w===1365?900:844},deviceScaleFactor:1,timezoneId:"Asia/Taipei",locale:"zh-TW",reducedMotion:"reduce"});
+   const context=await browser.newContext({viewport:{width:w,height:w>=1100?900:844},deviceScaleFactor:1,timezoneId:"Asia/Taipei",locale:"zh-TW",reducedMotion:"reduce"});
    try{
     const errors=[],external=[];
     await context.route("**/*",route=>{const u=route.request().url();if(u.startsWith(origin+"/"))return route.continue();external.push(u);
@@ -48,8 +49,17 @@ test("dashboard production-style dialogs survive destructive local-only browser 
     const choice=async(name,v)=>{const trigger='button[aria-controls="'+name+'-options"]';await click(trigger);await click("#"+name+"-options [data-value="+v+"]")};
     await p.goto(origin+"/",{waitUntil:"networkidle"});await p.evaluate(()=>document.fonts.ready);
     await viewportOkay("initial");assert.equal(await $("#demoPrimaryModules .dashboard-module-card").count(),6);await snap("dashboard");
+    // The exact production compact door metrics (ePortal live DOM: 171.33 × 62.26
+    // at desktop, 38px icon, 16.8px/500/21px title, 11.2×12.8 padding).
+    const doorMetrics=async()=>p.evaluate(()=>[...document.querySelectorAll("#demoPrimaryModules .dashboard-module-card,#demoMoreModules .dashboard-module-card")].map(card=>{const cs=getComputedStyle(card),icon=card.querySelector(".dashboard-module-icon"),label=card.querySelector(".dashboard-module-title"),description=card.querySelector(".dashboard-module-description"),title=getComputedStyle(label),rect=card.getBoundingClientRect();return {height:rect.height,width:rect.width,align:cs.alignItems,gap:cs.gap,padding:cs.padding,radius:cs.borderRadius,iconWidth:icon.getBoundingClientRect().width,iconHeight:icon.getBoundingClientRect().height,iconRadius:getComputedStyle(icon).borderRadius,font:title.fontSize,weight:title.fontWeight,lineHeight:title.lineHeight,wrap:title.whiteSpace,descriptionDisplay:description?getComputedStyle(description).display:"none",descriptionWidth:description?description.getBoundingClientRect().width:0,center:Math.abs((label.getBoundingClientRect().top+label.getBoundingClientRect().height/2)-(rect.top+rect.height/2))}}));
+    const assertCompact=async(expanded=false)=>{const doors=await doorMetrics();for(const d of doors){assert.equal(d.descriptionDisplay,"none",JSON.stringify(d));assert.equal(d.descriptionWidth,0);assert.equal(d.align,"center");assert.equal(d.gap,"12px");assert.equal(d.radius,"6px");assert.equal(d.iconWidth,38);assert.equal(d.iconHeight,38);assert.equal(d.iconRadius,"8px");assert.equal(d.font,"16.8px");assert.equal(d.weight,"500");assert.equal(d.lineHeight,"21px");assert.equal(d.wrap,"nowrap");assert.ok(Math.abs(d.height-62.4)<1,JSON.stringify(d));assert.ok(d.center<1,JSON.stringify(d));if(!expanded)assert.equal(d.padding,"11.2px 12.8px");}if(!expanded&&w>=1100)for(const d of doors)assert.ok(Math.abs(d.width-171.33)<1,JSON.stringify(d));};
+    await assertCompact();
+    const firstDoor=$("#demoPrimaryModules .dashboard-module-card").first(),beforeHover=await firstDoor.evaluate(e=>({bg:getComputedStyle(e).backgroundColor,border:getComputedStyle(e).borderColor}));
+    await firstDoor.hover();await wait(before=>{const s=getComputedStyle(document.querySelector("#demoPrimaryModules .dashboard-module-card"));return s.backgroundColor!==before.bg||s.borderColor!==before.border},beforeHover);await assertCompact();
+    await p.mouse.move(0,0);
+    assert.equal(await $("#shortcutGrid .dashboard-module-description").first().evaluate(e=>getComputedStyle(e).display),"none");
     // Destructive module pinning: remove down to one, attempt to remove last, restore all.
-    await click("#toggleDemoModules");assert.equal(await $("#demoPrimaryModules .dashboard-module-card,#demoMoreModules .dashboard-module-card").count(),16);await snap("all-modules");
+    await click("#toggleDemoModules");assert.equal(await $("#demoPrimaryModules .dashboard-module-card,#demoMoreModules .dashboard-module-card").count(),16);await assertCompact(true);await snap("all-modules");
     for(let i=0;i<5;i++)await $("#demoPrimaryModules .module-pin-btn").first().click();
     assert.equal(await $("#demoPrimaryModules .dashboard-module-card").count(),1);
     assert.equal(await $("#demoPrimaryModules .module-pin-btn").first().isDisabled(),true);
@@ -57,7 +67,7 @@ test("dashboard production-style dialogs survive destructive local-only browser 
     assert.equal(await $("#demoPrimaryModules .dashboard-module-card").count(),2);await click("#toggleDemoModules");await viewportOkay("two modules");
     // Reload corrupted pin preference: ignore prototype names and restore default.
     await p.evaluate(key=>{const s=JSON.parse(localStorage.getItem(key)||"{}");s.pinnedServices=["__proto__","constructor","toString"];localStorage.setItem(key,JSON.stringify(s));},dashKey);
-    await p.reload({waitUntil:"networkidle"});assert.equal(await $("#demoPrimaryModules .dashboard-module-card").count(),6);
+    await p.reload({waitUntil:"networkidle"});assert.equal(await $("#demoPrimaryModules .dashboard-module-card").count(),6);await assertCompact();
     // Shortcut security and all-unpinned empty state.
     await click("#manageShortcuts");await dialogOkay("#shortcutDialog");await snap("shortcut");
     await $("#shortcutName").fill("X".repeat(60));await $("#shortcutUrl").fill("javascript:alert(1)");await click("#shortcutSubmit");assert.match(await $("#shortcutError").innerText(),/有效/);

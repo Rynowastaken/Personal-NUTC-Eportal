@@ -79,7 +79,10 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
 .dashboard-module-card{display:flex;width:100%;min-width:0;color:var(--foreground);text-decoration:none;cursor:pointer}
 .dashboard-module-card>span:nth-child(2){min-width:0;text-align:left}
 .dashboard-module-title{margin:0;font-size:1.05rem;line-height:1.22;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--foreground)}
-.dashboard-module-description{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
+/* Production hides compact-door descriptions. Vite may emit shared Tailwind
+ * line-clamp utilities after dashboard.css, so a bare class can lose the cascade.
+ * Keep the native tooltip/accessible name, never a second visual text line. */
+.dashboard-module-card .dashboard-module-description{display:none}
 .dashboard-module-action{display:grid;place-items:center}
 .dashboard-module-action>svg{width:16px;height:16px}
 .dashboard-module-card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -92,9 +95,6 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
   .module-section:not(.modules-expanded) #demoPrimaryModules:has(>:nth-child(6):last-child) .dashboard-module-action{display:none}
 }
 .module-section.modules-expanded .tile-wall--doors {grid-template-columns:repeat(auto-fill,minmax(min(100%,216px),1fr))}
-.module-section.modules-expanded .dashboard-module-card{padding-right:3rem!important}
-.module-pin-btn{top:50%;transform:translateY(-50%);right:9px}
-.module-pin-btn[aria-pressed=true]{color:var(--primary);border-color:var(--primary-ring);background:var(--primary-soft)}
 /* Same compact overview placement as public/index.html/dashboard.css. */
 .dashboard-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;margin-top:.5rem;align-items:start}
 #shortcutGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -156,14 +156,9 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
  .schedule-table thead th{font-size:16px}
  .course.schedule-block strong{font-size:13px}
  .module-section.modules-expanded .tile-wall--doors{grid-template-columns:minmax(0,1fr)}
- .dashboard-module-card{padding:.65rem .6rem!important;gap:.6rem!important}
- #demoPrimaryModules .dashboard-module-title{font-size:1rem!important}
 }
 @media(max-width:360px){
  .brand-copy small{display:none}
  .demo-status-trigger{font-size:10px;padding:0 7px}
  .header-actions{gap:5px}
- .dashboard-module-card{gap:.45rem!important;padding-inline:.45rem!important}
- #demoPrimaryModules .dashboard-module-title{font-size:15px!important}
- .dashboard-module-icon{width:34px;height:34px}
 }
