@@ -126,6 +126,24 @@ body header.bar {
   }
 }
 
+/* The demo syllabus uses full labels (第 1 週–第 18 週), not bare digits.
+ * Reserve enough room for the longest label on phones, without wrapping it. */
+.week-list .week-item {
+  grid-template-columns: minmax(3.5rem, max-content) minmax(0, 1fr);
+}
+
+.week-list .week-no {
+  height: auto;
+  min-height: 24px;
+  padding: 2px 6px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.week-list .week-body {
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .demo-hub-links a,
   .demo-hub-toast {
