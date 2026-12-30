@@ -12,13 +12,15 @@ It never touches the ePortal login handler, real AIS/TronClass/Library records, 
 | TronClass Hub (`tronclass.html`) | Ongoing/past courses, upcoming todos, lecture materials, graded quiz review, interactive practice exam taking with live mock grading, and simulated **問 AI 這題** explanations + follow-ups |
 | Library Hub (`library.html`) | 48 sample books with inline SVG covers, browse-all catalog with scope/facet tags/sort/page-jump counter, enriched book details modal, a saved-books list, sample loans and holds (renew, cancel, place), room calendars and bookings, and database directory |
 | Hitokoto quotes | Opt-in public API, locally bundled OpenCC, browser translator fallback |
-| University login, SSO, real credentials | Not included; outbound classic/SSO anchors are intercepted cleanly with a demo toast |
+| University login, SSO, real credentials | Visually faithful, explicitly fictional welcome/login/launch screens; fields are inert, no actual credentials collected, no SSO calls |
+
+The demo uses the actual production component/icon styles and production-derived local palette functions, in the same CSS cascade order (one ordered hub stylesheet or ordered runtime styles). Demo-only Vite adapters implement offline safety and localized interaction compatibility without changing production files. The compact DEMO label stays inside the native hub header; the extra legacy demo ribbon is gone. The Exam Studio supports fictional exam imports, annotation and offline PDF export. Sign-in and launch routes are visibly labelled simulations with inert fields and local allowlisted targets only.
 
 All demo account, appearance, and shortcut settings are saved in visitors' browser `localStorage`; hub mutations (renewing a sample loan, submitting a practice exam, booking/canceling a carrel) live purely in in-memory page fixtures via `demo/demo-hub-runtime.js`.
 
 ## Architecture
 
-Vite builds `demo/` with `base: "./"` and `cssCodeSplit: true` into `demo-dist/` across four static entry points (`index.html`, `ais.html`, `tronclass.html`, `library.html`) so GitHub Pages subpath hosting (`/Personal-NUTC-Eportal/`) works without a backend server.
+Vite builds `demo/` with `base: "./"` and `cssCodeSplit: true` into `demo-dist/` across eight static entry points (`index.html`, `ais.html`, `tronclass.html`, `library.html`, `exam-paper.html`, `access-login.html`, `server-login.html`, `launch.html`) so GitHub Pages subpath hosting (`/Personal-NUTC-Eportal/`) works without a backend server.
 
 ## Publish on GitHub Pages
 
@@ -52,3 +54,16 @@ Open `http://localhost:8765/` to preview every interactive hub locally.
 node --check demo/app.js demo/demo-hub-runtime.js demo/demo-data-ais.js demo/demo-data-tronclass.js demo/demo-data-library.js
 node --test test/demo-site.test.js test/demo-parity.test.js
 ```
+
+
+### Full demo parity and destructive browser QA
+
+After `npm run build:demo`, run the local-only regression suites with Chromium installed:
+
+```bash
+EPORTAL_DEMO_BROWSER_TEST=1 node --test --test-concurrency=1 test/demo-integrated-browser.test.js test/demo-dashboard-browser.test.js test/demo-ais-browser.test.js test/demo-syllabus-browser.test.js test/demo-tronclass-browser.test.js
+DEMO_LIBRARY_STRICT_PARITY=1 node scripts/test-demo-library-browser.mjs
+node --test demo/tests/exam-paper-safety.test.mjs
+```
+
+These tests use local synthetic fixtures, fake mutation state, offline media and local browser storage. They must not be run against the real Portal or school systems. Use the shared production component and icon styles as the reference; keep demo-specific compatibility adapters narrowly scoped and do not add an alternate visual shell.

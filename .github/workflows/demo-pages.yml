@@ -20,6 +20,10 @@ on:
       - "public/library.js"
       - "public/library.css"
       - "public/tronclass.js"
+      - "public/exam-paper.css"
+      - "public/exam-paper/**"
+      - "public/vendor/**"
+      - "frontend/src/styles.css"
       - "test/demo-site.test.js"
       - "test/demo-parity.test.js"
       - "package.json"
@@ -42,6 +46,10 @@ on:
       - "public/library.js"
       - "public/library.css"
       - "public/tronclass.js"
+      - "public/exam-paper.css"
+      - "public/exam-paper/**"
+      - "public/vendor/**"
+      - "frontend/src/styles.css"
       - "test/demo-site.test.js"
       - "test/demo-parity.test.js"
       - "package.json"
@@ -76,7 +84,7 @@ jobs:
           node --check demo/demo-data-ais.js
           node --check demo/demo-data-tronclass.js
           node --check demo/demo-data-library.js
-          node --test test/demo-site.test.js test/demo-parity.test.js
+          node --test test/demo-site.test.js test/demo-parity.test.js test/demo-library.test.js test/demo-tronclass-fixtures.test.js demo/tests/exam-paper-safety.test.mjs
           test -s demo-dist/index.html
           test -s demo-dist/ais.html
           test -s demo-dist/tronclass.html
