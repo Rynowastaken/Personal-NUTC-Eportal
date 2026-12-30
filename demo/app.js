@@ -71,7 +71,7 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
   let academicProgram = "day";
   const $ = (id) => document.getElementById(id);
   const defaultState = () => ({
-    brightness: 75,
+    brightness: 100,
     blur: 0,
     motion: true,
     shortcuts: DEFAULT_SHORTCUTS.map(item => ({ ...item })),
@@ -81,7 +81,7 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
   function validExternalUrl(value) {
     try {
       const parsed = new URL(String(value).trim());
-      if (!["https:", "http:"].includes(parsed.protocol) || !parsed.hostname) return null;
+      if (!["https:", "http:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password || parsed.href.length > 2048) return null;
       return parsed.href;
     } catch { return null; }
   }
@@ -93,16 +93,16 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
       const shortcuts = Array.isArray(stored.shortcuts)
         ? stored.shortcuts.slice(0, 30).flatMap((entry) => {
             const url = validExternalUrl(entry?.url);
-            const name = typeof entry?.name === "string" ? entry.name.trim().slice(0, 48) : "";
+            const name = typeof entry?.name === "string" ? entry.name.trim().slice(0, 60) : "";
             return url && name ? [{ name, url, pinned: entry.pinned !== false }] : [];
           })
         : fallback.shortcuts;
       const pinnedServices = Array.isArray(stored.pinnedServices)
-        ? [...new Set(stored.pinnedServices.filter((id) => typeof id === "string" && SERVICES[id]))]
+        ? [...new Set(stored.pinnedServices.filter((id) => typeof id === "string" && Object.hasOwn(SERVICES,id)))]
         : fallback.pinnedServices;
       return {
         brightness: Number.isFinite(stored.brightness)
-          ? Math.min(140, Math.max(20, stored.brightness))
+          ? Math.min(200, Math.max(0, stored.brightness))
           : fallback.brightness,
         blur: Number.isFinite(stored.blur)
           ? Math.min(100, Math.max(0, stored.blur))
@@ -114,7 +114,9 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
     } catch { return fallback; }
   }
   const state = loadState();
+  let settingsSnapshot = null;
   function persist() {
+    if (settingsSnapshot) return;
     try { localStorage.setItem(STORAGE, JSON.stringify(state)); }
     catch { /* Private browsing may disable storage; session still works. */ }
   }
@@ -136,7 +138,7 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
 
   document.addEventListener("click", (event) => {
     const close = event.target.closest("[data-close]");
-    if (close) $(close.dataset.close)?.close();
+    if (close) { if(close.dataset.close==="settingsDialog") cancelThemeDraft(); $(close.dataset.close)?.close(); }
     const service = event.target.closest("[data-service]");
     if (service) {
       const item = SERVICES[service.dataset.service];
@@ -171,14 +173,15 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
   function renderShortcuts() {
     const grid = $("shortcutGrid");
     grid.replaceChildren();
-    if (state.shortcuts.length === 0) {
+    const pinned = state.shortcuts.filter(entry => entry.pinned !== false);
+    if (pinned.length === 0) {
       const empty = document.createElement("p");
       empty.className = "shortcut-empty";
       empty.append(svg("link"), document.createTextNode("尚未釘選捷徑。按「新增 / 管理捷徑」試試看。"));
       grid.append(empty);
       return;
     }
-    for (const item of state.shortcuts.filter(entry => entry.pinned !== false)) {
+    for (const item of pinned) {
       let descriptionText;
       try { descriptionText = new URL(item.url).hostname; }
       catch { descriptionText = "外部連結"; }
@@ -186,7 +189,6 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
         tag: "a", accent: "var(--primary)", iconName: "link",
         titleText: item.name, descriptionText, trailingIcon: "external-link",
       });
-      card.classList.add("module-card");
       card.href = item.url;
       card.target = "_blank";
       card.rel = "noopener noreferrer";
@@ -199,6 +201,7 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
   function resetShortcutEdit() {
     editingShortcut = -1;
     $("shortcutForm").reset();
+    $("shortcutPinned").checked = true;
     $("shortcutSubmit").textContent = "新增捷徑";
     $("cancelShortcutEdit").hidden = true;
   }
@@ -215,19 +218,24 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
     }
     state.shortcuts.forEach((item, index) => {
       const row = document.createElement("div");
-      row.className = "manager-item";
+      row.className = "custom-link-item rounded-[5px] border border-white/[.12] bg-white/[.055] p-3";
       const info = document.createElement("div");
+      info.className="custom-link-details";
       const name = document.createElement("strong");
+      name.className="block truncate text-sm font-semibold";
       name.textContent = item.name;
-      const url = document.createElement("small");
+      const url = document.createElement("p");
+      url.className="mt-1 truncate text-xs text-[var(--muted)]";
+      url.title=item.url;
       url.textContent = item.url;
       info.append(name, url);
       const controls = document.createElement("span");
-      controls.className = "manager-controls";
+      controls.className = "custom-link-actions";
       const togglePin = document.createElement("button");
       togglePin.type = "button";
       togglePin.textContent = item.pinned !== false ? "取消釘選" : "釘選";
-      togglePin.className = "manager-text-button";
+      togglePin.className = "portal-button inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-[5px] px-3 text-xs font-semibold";
+      togglePin.prepend(svg(item.pinned===false?"pin":"pin-off"));
       togglePin.setAttribute("aria-label", togglePin.textContent + " " + item.name);
       togglePin.addEventListener("click", () => {
         item.pinned = item.pinned === false;
@@ -236,13 +244,15 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
       const edit = document.createElement("button");
       edit.type = "button";
       edit.textContent = "編輯";
-      edit.className = "manager-text-button";
+      edit.className = "portal-button inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-[5px] px-3 text-xs font-semibold";
+      edit.prepend(svg("pencil"));
       edit.setAttribute("aria-label", "編輯 " + item.name);
       edit.addEventListener("click", () => {
         editingShortcut = index;
         $("shortcutName").value = item.name;
         $("shortcutUrl").value = item.url;
-        $("shortcutSubmit").textContent = "儲存捷徑";
+        $("shortcutPinned").checked = item.pinned !== false;
+        $("shortcutSubmit").textContent = "儲存修改";
         $("cancelShortcutEdit").hidden = false;
         $("shortcutName").focus();
       });
@@ -250,9 +260,11 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
       remove.type = "button";
       remove.setAttribute("aria-label", "移除 " + item.name);
       remove.title = "移除捷徑";
-      remove.append(svg("trash"));
+      remove.className="custom-link-control custom-link-control--danger inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-[5px] px-3 text-xs font-semibold";
+      remove.append(svg("trash"),document.createTextNode("刪除"));
       remove.addEventListener("click", () => {
         if (editingShortcut === index) resetShortcutEdit();
+        else if (editingShortcut > index) editingShortcut--;
         state.shortcuts.splice(index, 1);
         persist();
         renderShortcuts();
@@ -285,10 +297,10 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
     }
     if (editingShortcut >= 0 && state.shortcuts[editingShortcut]) {
       state.shortcuts[editingShortcut] = {
-        ...state.shortcuts[editingShortcut], name: name.slice(0, 48), url,
+        ...state.shortcuts[editingShortcut], name: name.slice(0, 60), url, pinned: $("shortcutPinned").checked,
       };
     } else {
-      state.shortcuts.push({ name: name.slice(0, 48), url, pinned: true });
+      state.shortcuts.push({ name: name.slice(0, 60), url, pinned: $("shortcutPinned").checked });
     }
     persist();
     renderShortcuts();
@@ -459,7 +471,10 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
     if (summaryBg) summaryBg.textContent = state.brightness + "% · 模糊 " + state.blur + "%";
   }
   $("settingsButton").addEventListener("click", () => {
+    if ($("settingsDialog").open) return;
+    settingsSnapshot = {brightness:state.brightness,blur:state.blur,motion:state.motion};
     resetDemoSettingsCards();
+    window.NutcDemoFeatures?.beginSettings();
     applyAppearance();
     openDialog("settingsDialog");
   });
@@ -479,14 +494,38 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
     updateParallax();
   });
   $("resetAppearance").addEventListener("click", () => {
-    state.brightness = 75;
+    state.brightness = 100;
     state.blur = 0;
     state.motion = true;
     applyAppearance();
     persist();
     updateParallax();
-    toast("已恢復預設外觀");
+    toast("已預覽預設外觀，套用設定後儲存");
   });
+
+  $("demoThemeApply").addEventListener("click", () => {
+    if (!settingsSnapshot || $("demoThemeApply").disabled) return;
+    settingsSnapshot = null;
+    persist();
+    window.NutcDemoFeatures?.applySettings();
+    $("settingsDialog").close();
+    toast("設定已儲存在此瀏覽器");
+  });
+  function cancelThemeDraft() {
+    if(!settingsSnapshot)return;
+    Object.assign(state, settingsSnapshot);
+    settingsSnapshot=null;
+    applyAppearance();updateParallax();
+    window.NutcDemoFeatures?.cancelSettings();
+  }
+  $("settingsDialog").addEventListener("cancel",event=>{
+    event.preventDefault();cancelThemeDraft();$("settingsDialog").close();
+  });
+  $("settingsDialog").addEventListener("click",event=>{
+    if(event.target===$("settingsDialog")){cancelThemeDraft();$("settingsDialog").close();}
+  });
+  $("settingsDialog").addEventListener("close",()=>{if(!$("settingsDialog").open)cancelThemeDraft();});
+
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let scheduled = false;
@@ -527,16 +566,15 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
       tag: item.demoHref ? "a" : "button", accent: "var(--primary)",
       iconName: item.icon, titleText: item.name, descriptionText: item.subtitle,
     });
-    card.classList.add("module-card");
     if (item.demoHref) card.href = item.demoHref;
     card.dataset.service = item.id;
     if (!demoModulesExpanded) return card;
 
     const slot = document.createElement("div");
-    slot.className = "demo-module-slot module-tile-slot";
+    slot.className = "module-tile-slot";
     const pin = document.createElement("button");
     pin.type = "button";
-    pin.className = "demo-pin-btn module-pin-btn";
+    pin.className = "module-pin-btn";
     pin.setAttribute("aria-pressed", String(isPinned));
     pin.disabled = isPinned && !canUnpin;
     const label = isPinned
@@ -571,7 +609,6 @@ import { createDashboardModuleCard } from "../public/dashboard-cards.js";
     const unpinnedItems = DEMO_SERVICE_LIST.filter((item) => !pinnedSet.has(item.id));
     const canUnpin = pinnedItems.length > 1;
 
-    section?.classList.toggle("demo-modules-expanded", demoModulesExpanded);
     section?.classList.toggle("modules-expanded", demoModulesExpanded);
     toggle.setAttribute("aria-expanded", String(demoModulesExpanded));
     if (label) {

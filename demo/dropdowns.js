@@ -5,47 +5,28 @@
   for (const id of ["demoHitokotoLanguage", "demoAcademicProgram"]) {
     const select = document.getElementById(id);
     if (!select) continue;
-    const wrapper = document.createElement("div");
-    wrapper.className = "demo-select-wrap";
-    const trigger = document.createElement("button");
-    trigger.type = "button";
-    trigger.className = "demo-select-trigger";
-    trigger.setAttribute("aria-haspopup", "listbox");
-    trigger.setAttribute("aria-expanded", "false");
-    const menu = document.createElement("div");
-    menu.className = "demo-select-menu";
-    menu.id = id + "-options";
-    menu.setAttribute("role", "listbox");
-    menu.dataset.state = "closed";
-    menu.inert = true;
-    trigger.setAttribute("aria-controls", menu.id);
-    const value = document.createElement("span");
-    const chevron = document.createElement("span");
-    chevron.className = "demo-select-chevron";
-    chevron.textContent = "⌄";
-    trigger.append(value, chevron);
-    const choices = [];
-    for (const option of select.options) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "demo-select-option";
-      item.setAttribute("role", "option");
-      item.dataset.value = option.value;
-      item.textContent = option.textContent;
-      item.setAttribute("aria-selected", String(select.value === option.value));
-      item.tabIndex = -1;
-      menu.append(item); choices.push(item);
+    const menu = document.getElementById(id + "-options");
+    const trigger = document.querySelector('button[aria-controls="' + id + '-options"]');
+    const wrapper = trigger?.parentElement;
+    if (!menu || !trigger || !wrapper) continue;
+    const value = trigger.querySelector("span");
+    const choices = [...menu.querySelectorAll("[role=option]")];
+    for (const item of choices) {
       item.addEventListener("click", () => {
-        select.value = option.value;
+        select.value = item.dataset.value;
         select.dispatchEvent(new Event("change", { bubbles: true }));
-        render();
-        toggle(false, true);
+        render(); toggle(false, true);
       });
     }
     function render() {
       const match = [...select.options].find(x => x.value === select.value);
       value.textContent = match?.textContent || select.value;
-      choices.forEach(item => item.setAttribute("aria-selected", String(item.dataset.value === select.value)));
+      choices.forEach(item => {
+        const selected = item.dataset.value === select.value;
+        item.setAttribute("aria-selected", String(selected));
+        const check=item.querySelector("[data-academic-check],[data-hitokoto-check]");
+        if(check) check.hidden=!selected;
+      });
       trigger.disabled = select.disabled;
       if (trigger.disabled) toggle(false);
     }
@@ -86,10 +67,9 @@
       if (!wrapper.contains(event.target)) toggle(false);
     });
     select.addEventListener("change", render);
+    select.addEventListener("demo:sync", render);
     const observer = new MutationObserver(render);
     observer.observe(select, {attributes:true,attributeFilter:["disabled"]});
-    select.after(wrapper);
-    wrapper.append(trigger, menu);
     select.hidden = true;
     select.classList.add("demo-select-native");
     render();

@@ -7,11 +7,11 @@
 :root {
   --ink:#f7f1f6;
   --foreground:var(--ink);
-  --muted:rgba(247,241,246,.76);
-  --faint:rgba(247,241,246,.66);
+  --muted:rgba(247,241,246,.56);
+  --faint:rgba(247,241,246,.38);
   --primary:var(--demo-primary,#f0a8c8);
   --accent:#e8b86d;
-  --secondary:#c79af4;
+  --secondary:#51314a;
   --course-blue:#7cc9ff;
   --course-green:#8fd8ad;
   --glass:rgba(18,15,22,.46);
@@ -30,7 +30,6 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
     radial-gradient(circle at 82% 0%,rgba(232,184,109,.10),transparent 30rem),
     linear-gradient(170deg,#211923 0%,#18141c 60%,#141018 100%);
 }
-.backdrop-pattern{display:none}
 .backdrop-shade{background:linear-gradient(180deg,rgba(20,16,24,.10),rgba(20,16,24,.68))}
 .page-shell{width:100%;max-width:72rem;margin:0 auto;padding:20px 32px 0}
 .page-shell>main{display:flex;flex-direction:column;gap:20px;min-width:0}
@@ -40,8 +39,8 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
 .demo-quote-row .portal-welcome-subtitle{font:400 clamp(.9rem,1.4vw,1rem)/1.75 "Albert Sans","Noto Sans TC",system-ui,sans-serif;color:var(--muted);margin:.15rem 0 0}
 .demo-notice{margin:6px 0 0;display:flex;align-items:center;gap:7px;padding:0;border:0;border-radius:0;background:transparent;backdrop-filter:none;font-size:.75rem;color:var(--muted);max-width:none}
 .demo-notice .icon{width:15px;height:15px;flex:none;color:var(--accent)}
-.topbar {min-height:56px;border:0;gap:8px;margin-bottom:20px}
-.brand{gap:12px;flex:1;min-width:0}
+.topbar {display:flex;align-items:center;justify-content:space-between;min-height:56px;border:0;gap:8px;margin-bottom:20px}
+.brand{display:flex;align-items:center;gap:12px;flex:1;min-width:0}
 .brand-copy{display:flex;flex-direction:column;min-width:0}
 .brand-copy strong,.brand-copy small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
 .brand-copy strong{font-weight:700;font-size:1rem;letter-spacing:-.03em}
@@ -50,22 +49,24 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
 .avatar-button>span{width:100%;height:100%;display:grid;place-items:center}
 .avatar-button>span>svg{width:25px;height:25px}
 .avatar-button>span[hidden]{display:none}
-.header-actions{gap:8px;flex:none}
+.avatar-button img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.header-actions{display:flex;align-items:center;gap:8px;flex:none}
 .demo-status-trigger,.icon-button,.glass-button,.close-button,.secondary-button{
   border:1px solid var(--glass-edge);background:var(--glass);color:var(--foreground);
   border-radius:5px;box-shadow:none;backdrop-filter:var(--glass-blur);
   transition:background-color 160ms,border-color 160ms;
 }
-.demo-status-trigger{height:42px;padding:0 11px;font-weight:600;letter-spacing:.02em;color:var(--muted);gap:7px}
-.status-dot{width:7px;height:7px;box-shadow:none;background:var(--accent)}
-.icon-button{width:42px;height:42px;padding:0}
-.glass-button{min-height:36px;padding:7px 12px;font-size:12px;font-weight:600}
+.demo-status-trigger{display:flex;align-items:center;height:42px;padding:0 11px;font-weight:600;letter-spacing:.02em;color:var(--muted);gap:7px}
+.status-dot{width:7px;height:7px;border-radius:50%;box-shadow:none;background:var(--accent)}
+.icon-button{display:grid;place-items:center;width:42px;height:42px;padding:0}
+.glass-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;min-height:36px;padding:7px 12px;font-size:12px;font-weight:600}
 .demo-status-trigger:hover,.icon-button:hover,.glass-button:hover,.close-button:hover,.secondary-button:hover{
   border-color:rgba(255,255,255,.24);background:color-mix(in srgb,var(--foreground) 10%,var(--glass));transform:none
 }
 .section{margin-bottom:0}
-.section-heading{margin:0 0 .6rem;padding:0;align-items:center;gap:10px;min-height:36px}
-.section-heading>div{min-width:0}
+.section-heading{display:flex;justify-content:space-between;margin:0 0 .6rem;padding:0;align-items:center;gap:10px;min-height:36px}
+.section-heading>div{min-width:0;flex:1}
+.section-heading>button{flex:none}
 .section-heading h2,.dashboard-pane .section-heading h2{font-size:1.25rem;font-weight:500;letter-spacing:-.01em;line-height:1.15}
 .section-heading .wall-heading-meta{margin-top:.15rem;color:var(--muted);font-size:.78rem}
 .module-section{margin-top:.5rem}
@@ -92,8 +93,8 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
 }
 .module-section.modules-expanded .tile-wall--doors {grid-template-columns:repeat(auto-fill,minmax(min(100%,216px),1fr))}
 .module-section.modules-expanded .dashboard-module-card{padding-right:3rem!important}
-.demo-pin-btn.module-pin-btn{top:50%;transform:translateY(-50%);right:9px}
-.demo-pin-btn[aria-pressed=true]{color:var(--primary);border-color:var(--primary-ring);background:var(--primary-soft)}
+.module-pin-btn{top:50%;transform:translateY(-50%);right:9px}
+.module-pin-btn[aria-pressed=true]{color:var(--primary);border-color:var(--primary-ring);background:var(--primary-soft)}
 /* Same compact overview placement as public/index.html/dashboard.css. */
 .dashboard-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;margin-top:.5rem;align-items:start}
 #shortcutGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -143,11 +144,11 @@ body{min-width:0;background:#141018;overflow-x:hidden;line-height:1.5;-webkit-fo
  .avatar-button{width:44px;height:44px;min-width:44px}
  .brand-copy small{font-size:10px}
  .brand-copy strong{font-size:.875rem}
- .demo-status-trigger{height:42px;padding:0 9px}
+ .demo-status-trigger{display:flex;align-items:center;height:42px;padding:0 9px}
  .demo-pill-wide{display:none}
  .section-heading{gap:8px}
  .section-heading-actions{flex-direction:row;align-items:center}
- .section-heading-actions .glass-button{min-height:36px;font-size:11px;padding:6px 9px}
+ .section-heading-actions .glass-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;min-height:36px;font-size:11px;padding:6px 9px}
  .dashboard-grid{gap:20px}
  #customLinksSection .wall-heading-meta{display:none}
  .schedule-table{min-width:calc(56px + var(--day-count,5)*104px)}

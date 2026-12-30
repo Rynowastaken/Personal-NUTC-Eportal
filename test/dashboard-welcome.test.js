@@ -35,8 +35,11 @@ test("existing account profile updates the hero username using safe textContent"
 
 test("welcome headline keeps its light type and never cuts a long name", async () => {
   const css = await read("public/dashboard.css");
+  const demoHtml = await read("demo/index.html");
   const demoCss = await read("demo/styles.css");
-  assert.match(demoCss, /\.welcome h1 \{ font-size: clamp\(44px/);
+  assert.match(demoHtml, /href="\.\.\/public\/dashboard\.css"/);
+  assert.match(demoHtml, /<h1 class="portal-welcome-title">/);
+  assert.doesNotMatch(demoCss, /\.welcome h1\s*\{/);
   assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?font-size: clamp\(1\.75rem, 4\.6vw, 3\.5rem\);/);
   assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?font-weight: 300;/);
   assert.match(css, /\.portal-welcome-title\s*\{[\s\S]*?letter-spacing: -\.04em;/);

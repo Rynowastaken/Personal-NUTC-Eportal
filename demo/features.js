@@ -1,4 +1,5 @@
 import OpenCC from "opencc-js";
+import {defaults as paletteDefaults, paletteForScheme, applyDemoPalette, prepareBackground, extractPalette} from "./dashboard-theme.js";
 
 (() => {
   "use strict";
@@ -13,7 +14,7 @@ import OpenCC from "opencc-js";
     ["neutral","Neutral",320], ["rainbow","Rainbow",200], ["fruitSalad","Fruit Salad",42],
   ];
   const defaults = () => ({
-    username:"Demo User", avatar:"", background:"", scheme:"tonalSpot",
+    username:"Demo User", avatar:"", background:"", sourcePalette:[...paletteDefaults], scheme:"tonalSpot",
     colorfulness:1, themeBrightness:1, program:"day",
     hitokotoEnabled:false, hitokotoLanguage:"original",
     hitokotoSpeaker:true, hitokotoSource:true,
@@ -27,6 +28,7 @@ import OpenCC from "opencc-js";
       if (typeof saved.username === "string" && saved.username.trim()) state.username = saved.username.trim().slice(0, 40);
       if (typeof saved.avatar === "string" && /^data:image\/(png|jpeg|webp);base64,/i.test(saved.avatar)) state.avatar = saved.avatar.slice(0, 3000000);
       if (typeof saved.background === "string" && /^data:image\/(png|jpeg|webp|gif);base64,/i.test(saved.background)) state.background = saved.background.slice(0, 4500000);
+      if (Array.isArray(saved.sourcePalette)&&saved.sourcePalette.length===5&&saved.sourcePalette.every(v=>/^#[0-9a-f]{6}$/i.test(v))) state.sourcePalette=[...saved.sourcePalette];
       if (schemes.some(item => item[0] === saved.scheme)) state.scheme = saved.scheme;
       if (Number.isFinite(saved.colorfulness)) state.colorfulness = clamp(saved.colorfulness, .5, 1.5);
       if (Number.isFinite(saved.themeBrightness)) state.themeBrightness = clamp(saved.themeBrightness, .5, 1.5);
@@ -39,9 +41,11 @@ import OpenCC from "opencc-js";
     return state;
   }
   const state = load();
+  let settingsSnapshot=null, quoteSnapshot=null;
   function notify(text) { $("demoFeatureStatus").textContent = text; }
-  function persist() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  function persist(value=state, force=false) {
+    if(settingsSnapshot&&!force) return;
+    try { localStorage.setItem(KEY, JSON.stringify(value)); }
     catch { notify("瀏覽器儲存空間不足：設定僅能暫時預覽。"); }
   }
   const sampleQuote = {
@@ -64,39 +68,14 @@ import OpenCC from "opencc-js";
     input.style.setProperty("--attr-max", input.max || "100");
     input.style.setProperty("--control-value", input.value || "0");
   }
-  function legibleAccent(color) {
-    const hslMatch = /^hsl\(\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\s*\)$/i.exec(color || "");
-    if (!hslMatch) return color;
-    const lightness = Number(hslMatch[3]);
-    return lightness < 68 ? `hsl(${hslMatch[1]} ${hslMatch[2]}% 68%)` : color;
-  }
   function schemePalette(scheme, colorfulness, themeBrightness) {
-    const baseSat = scheme[0] === "monochrome" ? 0
-      : scheme[0] === "neutral" ? 22
-      : scheme[0] === "vibrant" ? 78
-      : scheme[0] === "tonalSpot" ? 48
-      : 57;
-    const sat = clamp(colorfulness * baseSat, 0, 96);
-    const light = clamp(Math.round(74 * themeBrightness), 35, 92);
-    const colors = [];
-    for (let n = 0; n < 5; n++) {
-      const hue = scheme[0] === "rainbow"
-        ? (scheme[2] + n * 52) % 360
-        : scheme[0] === "fruitSalad"
-          ? (scheme[2] + (n % 2 === 0 ? n * 35 : 170 + n * 24)) % 360
-          : scheme[0] === "expressive"
-            ? (scheme[2] + n * 38) % 360
-            : (scheme[2] + n * 15) % 360;
-      colors.push("hsl(" + hue + " " + sat + "% " + clamp(light + 10 - n * 11, 9, 95) + "%)");
-    }
-    return { primary: "hsl(" + scheme[2] + " " + sat + "% " + light + "%)", colors };
+    const colors = paletteForScheme(state.sourcePalette, {colorScheme:scheme[0],colorfulness,brightness:themeBrightness});
+    return {primary:colors[0],colors};
   }
   function renderAppearance() {
     const scheme = schemes.find(item => item[0] === state.scheme) || schemes[0];
     const generated = schemePalette(scheme, state.colorfulness, state.themeBrightness);
-    document.documentElement.style.setProperty("--demo-primary", generated.primary);
-    document.documentElement.style.setProperty("--primary-soft", "color-mix(in srgb, var(--demo-primary) 14%, transparent)");
-    document.documentElement.style.setProperty("--primary-ring", "color-mix(in srgb, var(--demo-primary) 42%, transparent)");
+    applyDemoPalette(document.documentElement,state.sourcePalette,{colorScheme:state.scheme,colorfulness:state.colorfulness,brightness:state.themeBrightness});
     $("demoColorfulness").value = String(state.colorfulness);
     $("demoColorfulnessValue").textContent = state.colorfulness.toFixed(2);
     syncFeatureRange($("demoColorfulness"));
@@ -121,9 +100,9 @@ import OpenCC from "opencc-js";
     const themeIcon = $("demoIconTheme");
     const bgIcon = $("demoIconBackground");
     const featuresIcon = $("demoIconFeatures");
-    if (themeIcon) themeIcon.style.setProperty("--card-chip-accent", legibleAccent(generated.colors[0]));
-    if (bgIcon) bgIcon.style.setProperty("--card-chip-accent", legibleAccent(generated.colors[1] || generated.colors[0]));
-    if (featuresIcon) featuresIcon.style.setProperty("--card-chip-accent", legibleAccent(generated.colors[2] || generated.colors[0]));
+    if (themeIcon) themeIcon.style.setProperty("--card-chip-accent", generated.colors[0]);
+    if (bgIcon) bgIcon.style.setProperty("--card-chip-accent", generated.colors[1] || generated.colors[0]);
+    if (featuresIcon) featuresIcon.style.setProperty("--card-chip-accent", generated.colors[2] || generated.colors[0]);
     const preview = $("demoColorPreview");
     preview.replaceChildren();
     for (const color of generated.colors) {
@@ -139,6 +118,7 @@ import OpenCC from "opencc-js";
       delete document.body.dataset.customBackground;
     }
     $("demoRemoveBackground").disabled = !state.background;
+    $("demoRemoveBackground").hidden = !state.background;
   }
   function syncDemoFeaturesSummary() {
     const label = { day:"日間部", evening:"進修部夜間班", weekend:"進修部假日班" }[state.program] || "日間部";
@@ -147,10 +127,11 @@ import OpenCC from "opencc-js";
   }
   function renderProgram() {
     $("demoAcademicProgram").value = state.program;
+    $("demoAcademicProgram").dispatchEvent(new Event("demo:sync"));
     $("demoProgramLabel").textContent = {
       day:"日間部", evening:"進修部夜間班", weekend:"進修部假日班",
     }[state.program];
-    window.NutcDemo?.setAcademicProgram(state.program);
+    if(!settingsSnapshot) window.NutcDemo?.setAcademicProgram(state.program);
     syncDemoFeaturesSummary();
   }
   function credits() {
@@ -168,6 +149,7 @@ import OpenCC from "opencc-js";
   function quoteControls() {
     $("demoHitokotoEnabled").checked = state.hitokotoEnabled;
     $("demoHitokotoLanguage").value = state.hitokotoLanguage;
+    $("demoHitokotoLanguage").dispatchEvent(new Event("demo:sync"));
     $("demoHitokotoSpeaker").checked = state.hitokotoSpeaker;
     $("demoHitokotoSource").checked = state.hitokotoSource;
     for (const id of ["demoHitokotoLanguage","demoHitokotoSpeaker","demoHitokotoSource"]) $(id).disabled = !state.hitokotoEnabled;
@@ -245,50 +227,122 @@ import OpenCC from "opencc-js";
 
   const readImage = file => new Promise((resolve,reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
+    reader.onload = () => resolve(String(reader.result||""));
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
-  async function addImage(file, background) {
-    const limit = background ? 3000000 : 2000000;
-    const allowed = background ? /^image\/(png|jpeg|webp|gif)$/ : /^image\/(png|jpeg|webp)$/;
-    if (!file || !allowed.test(file.type) || file.size > limit) {
-      notify("請選擇有效圖片：背景上限 3 MB、頭像上限 2 MB。"); return;
+  async function validatedImage(file, background) {
+    const limit=background?3000000:2000000;
+    const allowed=background?/^image\/(png|jpeg|webp|gif)$/:/^image\/(png|jpeg|webp)$/;
+    if(!file||!allowed.test(file.type)||file.size>limit||file.size<12)
+      throw new Error("請選擇有效圖片：背景上限 3 MB、頭像上限 2 MB。");
+    const b=new Uint8Array(await file.slice(0,16).arrayBuffer());
+    const four=(start,end)=>String.fromCharCode(...b.slice(start,end));
+    const magic=(b[0]===255&&b[1]===216&&b[2]===255)||(b[0]===137&&four(1,4)==="PNG")||(four(0,4)==="RIFF"&&four(8,12)==="WEBP")||(background&&four(0,3)==="GIF");
+    if(!magic)throw new Error("圖片格式不正確。");
+    const data=await readImage(file);
+    const image=await new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(new Error("無法讀取圖片。"));i.src=data;});
+    if(!image.naturalWidth||image.naturalWidth*image.naturalHeight>60000000)throw new Error("圖片尺寸過大。");
+    if(background){
+      const result=await prepareBackground(data);
+      if(!result.palette||!result.prepared.startsWith("data:image/jpeg"))throw new Error("無法處理圖片。");
+      return {data:result.prepared,palette:result.palette};
     }
-    try {
-      state[background ? "background" : "avatar"] = await readImage(file);
-      persist();
-      if (background) renderAppearance(); else renderProfile();
-      notify("圖片已保存在此瀏覽器。");
-    } catch { notify("無法讀取圖片。"); }
+    const scale=Math.min(1,512/Math.max(image.naturalWidth,image.naturalHeight));
+    const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
+    return {data:canvas.toDataURL("image/webp",.9)};
   }
-  $("demoAccountButton").addEventListener("click", () => {
-    $("demoUsernameInput").value = state.username;
-    $("demoAccountDialog").showModal();
-  });
-  $("demoAccountForm").addEventListener("submit", event => {
+  let accountAvatar="",accountEpoch=0;
+  function accountPreview(){
+    const img=$("demoAvatarPreview"),fallback=$("demoAvatarPreviewFallback");
+    img.hidden=!accountAvatar;fallback.hidden=!!accountAvatar;
+    if(accountAvatar)img.src=accountAvatar;else img.removeAttribute("src");
+    $("demoRemoveAvatar").disabled=!accountAvatar;
+  }
+  function openAccount(){
+    if($("demoAccountDialog").open)return;
+    accountEpoch++;accountAvatar=state.avatar;
+    $("demoUsernameInput").value=state.username;
+    $("demoAccountStatus").textContent="";
+    $("demoAccountSave").disabled=false;
+    accountPreview();$("demoAccountDialog").showModal();
+  }
+  $("demoAccountButton").addEventListener("click",openAccount);
+  $("demoAccountDialog").addEventListener("close",()=>{if(!$("demoAccountDialog").open){accountEpoch++;accountAvatar="";}});
+  $("demoAccountForm").addEventListener("submit",event=>{
     event.preventDefault();
-    const name = $("demoUsernameInput").value.trim().slice(0,40);
-    if (!name) return;
-    state.username = name; persist(); renderProfile(); $("demoAccountDialog").close();
+    const name=$("demoUsernameInput").value.trim().slice(0,40);
+    if(!name){$("demoAccountStatus").textContent="請輸入顯示名稱。";$("demoUsernameInput").focus();return;}
+    state.username=name;state.avatar=accountAvatar;persist();renderProfile();$("demoAccountDialog").close();
   });
-  $("demoAvatarFile").addEventListener("change", event => {
-    void addImage(event.target.files?.[0], false); event.target.value = "";
+  $("demoAvatarChoose").addEventListener("click",()=>{$("demoAvatarFile").value="";$("demoAvatarFile").click();});
+  $("demoAvatarFile").addEventListener("change",async event=>{
+    const file=event.target.files?.[0];if(!file)return;
+    const epoch=++accountEpoch;$("demoAccountSave").disabled=true;$("demoAccountStatus").textContent="讀取圖片…";
+    try{const result=await validatedImage(file,false);if(epoch!==accountEpoch||!$("demoAccountDialog").open)return;accountAvatar=result.data;accountPreview();$("demoAccountStatus").textContent="圖片會在儲存後套用。";}
+    catch(error){if(epoch===accountEpoch)$("demoAccountStatus").textContent=error.message;}
+    finally{if(epoch===accountEpoch)$("demoAccountSave").disabled=false;event.target.value="";}
   });
-  $("demoRemoveAvatar").addEventListener("click", () => {
-    state.avatar = ""; persist(); renderProfile(); $("demoAvatarFile").value = "";
+  $("demoRemoveAvatar").addEventListener("click",()=>{
+    accountEpoch++;accountAvatar="";accountPreview();$("demoAccountSave").disabled=false;$("demoAccountStatus").textContent="帳號圖片會在儲存後移除。";
   });
+  let backgroundEpoch=0,pendingBackground=null;
+  function resetBackgroundChooser(){
+    backgroundEpoch++;pendingBackground=null;$("demoBackgroundPreview").hidden=true;
+    $("demoBackgroundPreviewImage").removeAttribute("src");$("demoBackgroundApply").disabled=true;
+    $("demoBackgroundStatus").textContent="";$("demoChooseBackgroundFile").disabled=false;$("demoBackgroundFile").value="";
+  }
+  $("demoBackgroundChoose").addEventListener("click",()=>{
+    if($("demoBackgroundDialog").open)return;resetBackgroundChooser();$("demoBackgroundDialog").showModal();
+  });
+  for(const id of ["demoBackgroundClose","demoBackgroundCancel"])$(id).addEventListener("click",()=>$("demoBackgroundDialog").close());
+  $("demoBackgroundDialog").addEventListener("close",()=>{if(!$("demoBackgroundDialog").open)resetBackgroundChooser();});
+  $("demoChooseBackgroundFile").addEventListener("click",()=>{$("demoBackgroundFile").value="";$("demoBackgroundFile").click();});
+  async function chooseBackground(file,source){
+    if(!file||!$("demoBackgroundDialog").open)return;
+    const epoch=++backgroundEpoch;
+    pendingBackground=null;$("demoBackgroundApply").disabled=true;$("demoBackgroundPreview").hidden=true;$("demoBackgroundStatus").textContent="讀取圖片…";
+    try{const result=await validatedImage(file,true);if(epoch!==backgroundEpoch||!$("demoBackgroundDialog").open)return;
+      pendingBackground=result;$("demoBackgroundPreviewImage").src=result.data;$("demoBackgroundPreviewName").textContent=file.name||"圖片";$("demoBackgroundPreviewSource").textContent=source;$("demoBackgroundPreview").hidden=false;$("demoBackgroundApply").disabled=false;$("demoBackgroundStatus").textContent="";
+    }catch(error){if(epoch===backgroundEpoch)$("demoBackgroundStatus").textContent=error.message;}
+  }
+  $("demoBackgroundFile").addEventListener("change",event=>void chooseBackground(event.target.files?.[0],"從檔案選擇"));
+  const drop=$("demoBackgroundDropzone");
+  ["dragover","dragenter"].forEach(type=>drop.addEventListener(type,event=>{event.preventDefault();drop.classList.add("drag-over");}));
+  ["drop","dragleave"].forEach(type=>drop.addEventListener(type,event=>{event.preventDefault();drop.classList.remove("drag-over");}));
+  drop.addEventListener("drop",event=>void chooseBackground(event.dataTransfer?.files?.[0],"拖曳圖片"));
+  $("demoBackgroundDialog").addEventListener("paste",event=>{
+    const img=[...(event.clipboardData?.files||[])].find(file=>file.type.startsWith("image/"));
+    event.preventDefault();if(img)void chooseBackground(img,"從剪貼簿貼上");else $("demoBackgroundStatus").textContent="剪貼簿裡沒有圖片。";
+  });
+  function commitBackground(data,palette){
+    state.background=data;state.sourcePalette=[...palette];
+    if(settingsSnapshot){settingsSnapshot.background=data;settingsSnapshot.sourcePalette=[...palette];persist(settingsSnapshot,true);} else persist();
+    renderAppearance();
+  }
+  $("demoBackgroundApply").addEventListener("click",()=>{
+    if(!pendingBackground)return;commitBackground(pendingBackground.data,pendingBackground.palette);$("demoBackgroundDialog").close();notify("背景已儲存在此瀏覽器。");
+  });
+  $("demoRemoveBackground").addEventListener("click",()=>{
+    commitBackground("",paletteDefaults);notify("背景圖片已清除。");
+  });
+  window.NutcDemoFeatures={
+    beginSettings(){ settingsSnapshot={...state,sourcePalette:[...state.sourcePalette]};quoteSnapshot=quote;notify(""); },
+    applySettings(){ settingsSnapshot=null;quoteSnapshot=null;persist();renderProgram();quoteControls();if(state.hitokotoEnabled&&!quote)void refreshQuote();else void renderQuote(); },
+    cancelSettings(){ if(!settingsSnapshot)return;Object.assign(state,settingsSnapshot);settingsSnapshot=null;quote=quoteSnapshot;quoteSnapshot=null;renderAppearance();renderProgram();quoteControls();void renderQuote(); }
+  };
   for (const [id,name] of schemes) {
     const button = document.createElement("button");
-    button.type = "button"; button.className = "scheme-chip";
+    button.type = "button"; button.className = "theme-scheme-tile";
     button.dataset.scheme = id;
     button.setAttribute("role","radio");
     const swatch = document.createElement("span");
-    swatch.className = "scheme-swatch";
+    swatch.className = "theme-scheme-swatch";
     swatch.dataset.schemeSwatch = id;
     swatch.setAttribute("aria-hidden", "true");
     const label = document.createElement("span");
-    label.className = "scheme-chip-label";
+    label.className = "min-w-0 truncate";
     label.textContent = name;
     button.append(swatch, label);
     button.addEventListener("click", () => { state.scheme = id; renderAppearance(); persist(); });
@@ -300,30 +354,11 @@ import OpenCC from "opencc-js";
   $("demoThemeBrightness").addEventListener("input", event => {
     state.themeBrightness = Number(event.target.value); renderAppearance(); persist();
   });
-  $("demoBackgroundFile").addEventListener("change", event => {
-    void addImage(event.target.files?.[0], true); event.target.value = "";
-  });
-  $("demoRemoveBackground").addEventListener("click", () => {
-    state.background = ""; renderAppearance(); persist(); notify("背景圖片已清除。");
-  });
-  const drop = $("demoBackgroundDropzone");
-  ["dragover","dragenter"].forEach(type => drop.addEventListener(type, event => {
-    event.preventDefault(); drop.classList.add("drag-over");
-  }));
-  ["drop","dragleave"].forEach(type => drop.addEventListener(type, event => {
-    event.preventDefault(); drop.classList.remove("drag-over");
-  }));
-  drop.addEventListener("drop", event => void addImage(event.dataTransfer?.files?.[0], true));
-  drop.addEventListener("paste", event => {
-    const image = [...(event.clipboardData?.files || [])].find(file => file.type.startsWith("image/"));
-    if (image) { event.preventDefault(); void addImage(image, true); }
-  });
   $("resetAppearance").addEventListener("click", () => {
     Object.assign(state, {
       scheme: "tonalSpot",
       colorfulness: 1,
       themeBrightness: 1,
-      background: "",
       hitokotoEnabled: false,
       hitokotoLanguage: "original",
       hitokotoSpeaker: true,
@@ -333,7 +368,7 @@ import OpenCC from "opencc-js";
     notify("");
     renderAppearance();
     quoteControls();
-    void renderQuote();
+    if(!settingsSnapshot) void renderQuote();
     persist();
   });
   $("demoAcademicProgram").addEventListener("change", event => {
@@ -342,17 +377,16 @@ import OpenCC from "opencc-js";
   });
   $("demoHitokotoEnabled").addEventListener("change", event => {
     state.hitokotoEnabled = event.target.checked; persist(); quoteControls();
-    if (state.hitokotoEnabled && !quote) void refreshQuote();
-    else void renderQuote();
+    if(!settingsSnapshot){if(state.hitokotoEnabled&&!quote)void refreshQuote();else void renderQuote();}
   });
   $("demoHitokotoLanguage").addEventListener("change", event => {
-    state.hitokotoLanguage = event.target.value; persist(); void renderQuote();
+    state.hitokotoLanguage = event.target.value; persist(); if(!settingsSnapshot)void renderQuote();
   });
   $("demoHitokotoSpeaker").addEventListener("change", event => {
-    state.hitokotoSpeaker = event.target.checked; persist(); credits();
+    state.hitokotoSpeaker = event.target.checked; persist(); if(!settingsSnapshot)credits();
   });
   $("demoHitokotoSource").addEventListener("change", event => {
-    state.hitokotoSource = event.target.checked; persist(); credits();
+    state.hitokotoSource = event.target.checked; persist(); if(!settingsSnapshot)credits();
   });
   $("demoQuoteRefresh").addEventListener("click", () => void refreshQuote());
 
@@ -382,34 +416,42 @@ import OpenCC from "opencc-js";
     button.addEventListener("click", () => renderAbsences(button.dataset.demoAbsence));
   });
 
-  // Status/update/restart use timer-driven fake progress; no privileged routes.
-  if (!("commandForElement" in HTMLButtonElement.prototype)) {
-    $("demoServerButton").addEventListener("click", () => $("demoServerDialog").showModal());
+  const serverButton=$("demoServerButton"),menu=$("demoServerOptions"),menuRoot=$("demoServerMenu");
+  function serverMenu(open,focus=false){
+    serverButton.setAttribute("aria-expanded",String(open));menu.setAttribute("aria-hidden",String(!open));menu.inert=!open;menu.dataset.state=open?"open":"closed";
+    if(open&&focus)menu.querySelector("[role=menuitem]").focus();
+    if(!open&&focus)serverButton.focus();
   }
-  function simulate(steps) {
-    const update = $("demoUpdateServer"), restart = $("demoRestartServer");
-    if (update.disabled || restart.disabled) return;
-    update.disabled = restart.disabled = true;
-    let step=0;
-    const next = () => {
-      $("demoServerProgress").textContent = steps[step++];
-      if (step < steps.length) setTimeout(next, 500);
-      else {
-        update.disabled = restart.disabled = false;
-        $("demoServerProgress").textContent += "（純展示，沒有修改伺服器）";
-      }
-    };
-    next();
+  serverButton.addEventListener("click",()=>serverMenu(serverButton.getAttribute("aria-expanded")!=="true"));
+  menuRoot.addEventListener("keydown",event=>{
+    const items=[...menu.querySelectorAll("[role=menuitem]")],index=items.indexOf(document.activeElement);
+    if(event.key==="Escape"){event.preventDefault();serverMenu(false,true);}
+    if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();serverMenu(true);items[(index+(event.key==="ArrowDown"?1:items.length-1)+items.length)%items.length]?.focus();}
+  });
+  document.addEventListener("pointerdown",e=>{if(!menuRoot.contains(e.target))serverMenu(false);});
+  $("demoServerAccount").addEventListener("click",()=>{serverMenu(false);openAccount();});
+  $("demoServerLogout").addEventListener("click",()=>{serverMenu(false);$("demoServerDialog").showModal();});
+  $("demoServerLogoutConfirm").addEventListener("click",()=>{
+    serverButton.dataset.demoSession="signed-out";
+    serverButton.title="模擬已登出";
+    $("demoServerDialog").close();
+  });
+  function simulate(steps,statusId) {
+    const update=$("demoUpdateServer"),restart=$("demoRestartServer");
+    if(update.disabled||restart.disabled)return;
+    update.disabled=restart.disabled=true;let step=0;
+    const next=()=>{
+      $(statusId).textContent=steps[step++];
+      if(step<steps.length)setTimeout(next,350);
+      else{update.disabled=restart.disabled=false;$(statusId).textContent+="（純展示，沒有修改伺服器）";}
+    };next();
   }
-  $("demoUpdateServer").addEventListener("click", () => simulate([
-    "模擬檢查版本…","模擬安裝依賴…","模擬重新編譯…","模擬驗證資源…","模擬更新完成",
-  ]));
-  $("demoRestartServer").addEventListener("click", () => simulate([
-    "模擬停止服務…","模擬重新啟動…","模擬已連線",
-  ]));
+  $("demoUpdateServer").addEventListener("click",()=>simulate(["模擬檢查版本…","模擬安裝依賴…","模擬重新編譯…","模擬驗證資源…","模擬更新完成"],"demoUpdateStatus"));
+  $("demoRestartServer").addEventListener("click",()=>simulate(["模擬停止服務…","模擬重新啟動…","模擬已連線"],"demoRestartStatus"));
 
   renderProfile(); renderAppearance(); renderProgram();
   quoteControls(); renderAbsences("all");
+  if(state.background && state.sourcePalette.every((v,i)=>v===paletteDefaults[i])) {const source=state.background;void extractPalette(source).then(palette=>{if(state.background===source){state.sourcePalette=palette;persist();renderAppearance();}});}
   if (state.hitokotoEnabled) void refreshQuote();
   else void renderQuote();
 })();

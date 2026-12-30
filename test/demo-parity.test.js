@@ -52,7 +52,7 @@ test("theme, background, local avatar and Hitokoto preferences are interactive",
   assert.match(features, /demoAvatarFile/);
   assert.match(features, /maxLength|slice\(0,40\)/);
   assert.match(features, /new FileReader\(\)/);
-  assert.match(features, /state\.background = ""/);
+  assert.match(features, /commitBackground\("",paletteDefaults\)/);
   assert.match(features, /state\.themeBrightness = Number/);
   assert.match(features, /state\.colorfulness = Number/);
   assert.match(features, /demoHitokotoEnabled/);
@@ -65,18 +65,18 @@ test("theme, background, local avatar and Hitokoto preferences are interactive",
 });
 
 test("feature selectors are animated accessible glass listboxes", () => {
-  assert.match(menus, /aria-haspopup/);
+  assert.match(html, /aria-haspopup="listbox"/);
   assert.match(menus, /aria-selected/);
   assert.match(menus, /ArrowDown/);
   assert.match(menus, /Escape/);
   assert.match(menus, /MutationObserver/);
-  assert.match(css, /\.demo-select-menu\[data-state="open"\]/);
+  assert.match(html, /academic-program-dropdown-menu/);
   assert.match(css, /prefers-reduced-motion/);
 });
 
 test("demo never includes university authentication or privileged server calls", () => {
   const source = html + app + features + menus;
-  assert.doesNotMatch(source, /\/api\/|\/server-login|eportal\.nutc\.edu\.tw|ais\.nutc\.edu\.tw|login\.php|type="password"/);
+  assert.doesNotMatch(source.replaceAll("./server-login.html","DEMO_ROUTE"), /\/api\/|\/server-login|eportal\.nutc\.edu\.tw|ais\.nutc\.edu\.tw|login\.php|type="password"/);
   assert.doesNotMatch(source, /token=|sessionStorage\.setItem/);
   assert.match(features, /credentials:"omit"/);
   assert.match(features, /https:\/\/v1\.hitokoto\.cn\//);

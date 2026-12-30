@@ -7,6 +7,7 @@
   <meta name="description" content="NUTC Portal 靜態互動展示。可試用 Dashboard、學生管理、TronClass（含練習測驗與問 AI）、圖書館館藏查詢，不連線至學校系統。">
   <title>NUTC Portal · Interactive Demo</title>
   <link rel="icon" href="../public/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../frontend/src/styles.css">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./features.css">
   <link rel="stylesheet" href="../public/tile-wall.css">
@@ -22,7 +23,6 @@
 <body>
 
   <div class="backdrop" id="backdrop" aria-hidden="true">
-    <div class="backdrop-pattern"></div>
     <div class="backdrop-shade"></div>
   </div>
   <div class="page-shell">
@@ -32,7 +32,14 @@
         <a class="brand-copy" href="./" aria-label="NUTC Portal demo home"><small>國立臺中科技大學</small><strong>NUTC Portal</strong></a>
       </div>
       <div class="header-actions">
-        <button type="button" class="demo-pill demo-status-trigger" id="demoServerButton" commandfor="demoServerDialog" command="show-modal" aria-label="開啟模擬 Server 狀態"><span class="status-dot"></span> DEMO<span class="demo-pill-wide"> MODE</span></button>
+        <div id="demoServerMenu" class="demo-server-menu">
+          <button type="button" class="demo-pill demo-status-trigger" id="demoServerButton" aria-haspopup="menu" aria-expanded="false" aria-controls="demoServerOptions" aria-label="開啟模擬 Server 狀態"><span class="status-dot"></span> DEMO<span class="demo-pill-wide"> MODE</span><i data-icon="chevron-down" class="icon demo-status-chevron"></i></button>
+          <div id="demoServerOptions" class="demo-server-options" role="menu" aria-hidden="true" inert>
+            <button id="demoServerAccount" class="demo-server-option" type="button" role="menuitem"><i data-icon="user-round-cog" class="icon"></i>帳號設定</button>
+            <a href="./server-login.html" class="demo-server-option" role="menuitem"><i data-icon="log-in" class="icon"></i>重新登入（示範）</a>
+            <button id="demoServerLogout" class="demo-server-option demo-logout" type="button" role="menuitem"><i data-icon="log-out" class="icon"></i>登出（示範）</button>
+          </div>
+        </div>
         <button type="button" class="icon-button" id="settingsButton" aria-label="開啟外觀設定" title="外觀設定">
           <i class="icon" data-icon="settings"></i>
         </button>
@@ -80,35 +87,35 @@
           </button>
         </div>
         <div id="demoPrimaryModules" class="module-grid tile-wall tile-wall--doors tile-wall--fill">
-          <a class="dashboard-module-card wall-tile module-card" href="./ais.html" data-service="student" style="--accent: 218 184 125">
-            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="graduation-cap"></i></span>
-            <span class="module-copy"><strong class="dashboard-module-title">學生管理</strong><small class="dashboard-module-description">課表、學籍與學生資訊</small></span>
-            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <a class="dashboard-module-card wall-tile" href="./ais.html" data-service="student" style="--accent: 218 184 125">
+            <span class="dashboard-module-icon"><i class="icon" data-icon="graduation-cap"></i></span>
+            <span class="min-w-0"><strong class="dashboard-module-title">學生管理</strong><small class="dashboard-module-description">課表、學籍與學生資訊</small></span>
+            <span class="dashboard-module-action"><i class="icon" data-icon="arrow-right"></i></span>
           </a>
-          <button class="dashboard-module-card wall-tile module-card" type="button" data-service="mail" style="--accent: 108 196 199">
-            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="mail"></i></span>
-            <span class="module-copy"><strong class="dashboard-module-title">WebMail</strong><small class="dashboard-module-description">校務信箱與通知</small></span>
-            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <button class="dashboard-module-card wall-tile" type="button" data-service="mail" style="--accent: 108 196 199">
+            <span class="dashboard-module-icon"><i class="icon" data-icon="mail"></i></span>
+            <span class="min-w-0"><strong class="dashboard-module-title">WebMail</strong><small class="dashboard-module-description">校務信箱與通知</small></span>
+            <span class="dashboard-module-action"><i class="icon" data-icon="arrow-right"></i></span>
           </button>
-          <button class="dashboard-module-card wall-tile module-card" type="button" data-service="events" style="--accent: 114 173 111">
-            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="clipboard-check"></i></span>
-            <span class="module-copy"><strong class="dashboard-module-title">活動報名</strong><small class="dashboard-module-description">活動、報名與投票</small></span>
-            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <button class="dashboard-module-card wall-tile" type="button" data-service="events" style="--accent: 114 173 111">
+            <span class="dashboard-module-icon"><i class="icon" data-icon="clipboard-check"></i></span>
+            <span class="min-w-0"><strong class="dashboard-module-title">活動報名</strong><small class="dashboard-module-description">活動、報名與投票</small></span>
+            <span class="dashboard-module-action"><i class="icon" data-icon="arrow-right"></i></span>
           </button>
-          <button class="dashboard-module-card wall-tile module-card" type="button" data-service="learning" style="--accent: 242 112 132">
-            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="route"></i></span>
-            <span class="module-copy"><strong class="dashboard-module-title">學習歷程</strong><small class="dashboard-module-description">EP 學習歷程與成果</small></span>
-            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <button class="dashboard-module-card wall-tile" type="button" data-service="learning" style="--accent: 242 112 132">
+            <span class="dashboard-module-icon"><i class="icon" data-icon="route"></i></span>
+            <span class="min-w-0"><strong class="dashboard-module-title">學習歷程</strong><small class="dashboard-module-description">EP 學習歷程與成果</small></span>
+            <span class="dashboard-module-action"><i class="icon" data-icon="arrow-right"></i></span>
           </button>
-          <a class="dashboard-module-card wall-tile module-card" href="./tronclass.html" data-service="tron" style="--accent: 117 189 178">
-            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="book-check"></i></span>
-            <span class="module-copy"><strong class="dashboard-module-title">TronClass</strong><small class="dashboard-module-description">課程、教材、作業與測驗</small></span>
-            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <a class="dashboard-module-card wall-tile" href="./tronclass.html" data-service="tron" style="--accent: 117 189 178">
+            <span class="dashboard-module-icon"><i class="icon" data-icon="book-check"></i></span>
+            <span class="min-w-0"><strong class="dashboard-module-title">TronClass</strong><small class="dashboard-module-description">課程、教材、作業與測驗</small></span>
+            <span class="dashboard-module-action"><i class="icon" data-icon="arrow-right"></i></span>
           </a>
-          <a class="dashboard-module-card wall-tile module-card" href="./library.html" data-service="library" style="--accent: 218 184 125">
-            <span class="dashboard-module-icon module-icon"><i class="icon" data-icon="library"></i></span>
-            <span class="module-copy"><strong class="dashboard-module-title">圖書館系統</strong><small class="dashboard-module-description">館藏查詢與電子資源</small></span>
-            <span class="dashboard-module-action module-arrow"><i class="icon" data-icon="arrow-right"></i></span>
+          <a class="dashboard-module-card wall-tile" href="./library.html" data-service="library" style="--accent: 218 184 125">
+            <span class="dashboard-module-icon"><i class="icon" data-icon="library"></i></span>
+            <span class="min-w-0"><strong class="dashboard-module-title">圖書館系統</strong><small class="dashboard-module-description">館藏查詢與電子資源</small></span>
+            <span class="dashboard-module-action"><i class="icon" data-icon="arrow-right"></i></span>
           </a>
         </div>
         <div id="demoMoreModules" class="module-grid tile-wall tile-wall--doors demo-more-modules" hidden></div>
@@ -155,170 +162,733 @@
     <div class="modal-actions"><button type="button" class="primary-button" data-close="serviceDialog">了解</button></div>
   </dialog>
 
-  <dialog id="settingsDialog" class="modal modal-settings" closedby="any" aria-labelledby="settingsTitle">
-    <div class="settings-modal-header">
-      <div class="modal-head">
-        <div class="modal-heading"><h2 id="settingsTitle">網站設定</h2></div>
-        <button class="close-button" type="button" data-close="settingsDialog" aria-label="關閉"><i class="icon" data-icon="close"></i></button>
-      </div>
-    </div>
+  <dialog
+      id="settingsDialog" closedby="any"
+      aria-labelledby="settingsTitle"
+      class="fixed inset-0 m-auto max-h-[88dvh] w-[calc(100%_-_1.5rem)] max-w-xl overflow-hidden bg-transparent p-0 text-[var(--foreground)] backdrop:bg-black/30 backdrop:backdrop-blur-[6px]"
+    >
+      <section
+        class="settings-sheet flex max-h-[88dvh] flex-col overflow-hidden rounded-[8px] border border-white/[.12]"
+      >
+        <header class="shrink-0 flex items-center justify-between gap-3 border-b border-white/[.08] px-4 py-3.5 sm:px-5">
+          <h2 id="settingsTitle" class="text-[22px] font-light tracking-[-0.025em] leading-[1.15]">
+            網站設定
+          </h2>
 
-    <div class="settings-modal-body">
-      <details id="demoCardTheme" class="settings-card" name="demo-settings-cards" open>
-        <summary class="settings-card-trigger">
-          <span class="settings-card-lead">
-            <span id="demoIconTheme" class="settings-card-icon" aria-hidden="true"><i class="icon" data-icon="palette"></i></span>
-            <span class="settings-card-title">色彩主題</span>
-          </span>
-          <span class="settings-card-meta">
-            <span class="settings-card-summary">
-              <span id="demoSummaryThemeDot" class="scheme-swatch scheme-swatch-sm" aria-hidden="true"></span>
-              <span id="demoSummaryThemeName">Tonal Spot</span>
-            </span>
-            <i class="settings-card-chevron icon" data-icon="chevron-down"></i>
-          </span>
-        </summary>
-        <div class="settings-card-body">
-          <div id="demoColorSchemeOptions" class="color-scheme-grid" role="radiogroup" aria-label="色彩主題"></div>
-          <div id="demoColorPreview" class="color-preview" aria-label="主題配色預覽"></div>
-          <div class="settings-slider-grid settings-group">
-            <label class="settings-slider-field" for="demoColorfulness">
-              <span class="settings-slider-head">色彩飽和度 <output id="demoColorfulnessValue" for="demoColorfulness">1.00</output></span>
-              <input id="demoColorfulness" type="range" min="0.5" max="1.5" step="0.05" value="1">
-            </label>
-            <label class="settings-slider-field" for="demoThemeBrightness">
-              <span class="settings-slider-head">主題亮度 <output id="demoThemeBrightnessValue" for="demoThemeBrightness">1.00</output></span>
-              <input id="demoThemeBrightness" type="range" min="0.5" max="1.5" step="0.05" value="1">
-            </label>
-          </div>
-        </div>
-      </details>
+          <button
+            id="demoThemeClose" data-close="settingsDialog"
+            class="grid h-9 w-9 shrink-0 place-items-center rounded-[5px] border border-white/[.12] bg-[var(--glass,rgba(18,15,22,.46))] text-[var(--muted)] transition hover:border-white/[.24] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+            type="button"
+            aria-label="關閉網站設定"
+          >
+            <i data-icon="x" class="h-4 w-4"></i>
+          </button>
+        </header>
 
-      <details id="demoCardBackground" class="settings-card" name="demo-settings-cards">
-        <summary class="settings-card-trigger">
-          <span class="settings-card-lead">
-            <span id="demoIconBackground" class="settings-card-icon" aria-hidden="true"><i class="icon" data-icon="image"></i></span>
-            <span class="settings-card-title">背景圖片</span>
-          </span>
-          <span class="settings-card-meta">
-            <span id="demoSummaryBackground" class="settings-card-summary">75% · 模糊 0%</span>
-            <i class="settings-card-chevron icon" data-icon="chevron-down"></i>
-          </span>
-        </summary>
-        <div class="settings-card-body">
-          <div class="settings-bg-actions">
-            <span class="settings-sublabel">自訂背景圖片</span>
-            <div class="action-line">
-              <label class="secondary-button file-button" for="demoBackgroundFile">選擇背景圖片</label>
-              <input id="demoBackgroundFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-              <button class="danger-glass-button" type="button" id="demoRemoveBackground">移除背景</button>
-            </div>
-          </div>
-          <div id="demoBackgroundDropzone" class="drop-zone" tabindex="0">拖放或貼上圖片（上限 3 MB，僅存於此瀏覽器）</div>
-          <div class="settings-slider-grid settings-group settings-group-divided">
-            <label class="settings-slider-field" for="brightness">
-              <span class="settings-slider-head">背景亮度 <output id="brightnessValue" for="brightness">100%</output></span>
-              <input id="brightness" type="range" min="0" max="200" value="100" step="5">
-            </label>
-            <label class="settings-slider-field" for="backgroundBlur">
-              <span class="settings-slider-head">背景模糊 <output id="backgroundBlurValue" for="backgroundBlur">0%</output></span>
-              <input id="backgroundBlur" type="range" min="0" max="100" value="0" step="5">
-            </label>
-          </div>
-          <div class="settings-group settings-group-divided settings-group-last">
-            <label class="switch-label settings-row" for="motionToggle">
-              <span>捲動視差效果</span>
-              <input type="checkbox" role="switch" id="motionToggle" checked>
-            </label>
-          </div>
-        </div>
-      </details>
+        <div class="settings-scroll-body min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 py-3.5 sm:px-4 sm:py-4">
+          <details id="demoCardTheme" class="settings-card" name="settings-cards" open>
+            <summary class="settings-card-trigger">
+              <span class="flex min-w-0 items-center gap-2.5">
+                <span id="demoIconTheme" class="settings-card-icon" aria-hidden="true">
+                  <i data-icon="palette" class="h-4 w-4"></i>
+                </span>
+                <span class="settings-card-title truncate">色彩主題</span>
+              </span>
+              <span class="flex shrink-0 items-center gap-2.5">
+                <span class="settings-card-summary">
+                  <span id="demoSummaryThemeDot" class="theme-scheme-swatch theme-scheme-swatch--sm" aria-hidden="true"></span>
+                  <span id="demoSummaryThemeName">Tonal Spot</span>
+                </span>
+                <span class="settings-card-chevron" aria-hidden="true">
+                  <i data-icon="chevron-down" class="h-4 w-4"></i>
+                </span>
+              </span>
+            </summary>
 
-      <details id="demoCardFeatures" class="settings-card" name="demo-settings-cards">
-        <summary class="settings-card-trigger">
-          <span class="settings-card-lead">
-            <span id="demoIconFeatures" class="settings-card-icon" aria-hidden="true"><i class="icon" data-icon="sparkles"></i></span>
-            <span class="settings-card-title">課表與語錄</span>
-          </span>
-          <span class="settings-card-meta">
-            <span id="demoSummaryFeatures" class="settings-card-summary">日間部 · 一言關</span>
-            <i class="settings-card-chevron icon" data-icon="chevron-down"></i>
-          </span>
-        </summary>
-        <div class="settings-card-body settings-features-pad">
-          <div class="settings-hairline-stack">
-            <div class="settings-stack-block settings-stack-first">
-              <label for="demoAcademicProgram" class="settings-sublabel">課表學制</label>
-              <select id="demoAcademicProgram" class="text-input select-glass">
-                <option value="day">日間部</option>
-                <option value="evening">進修部夜間班</option>
-                <option value="weekend">進修部假日班</option>
-              </select>
-            </div>
-            <div class="settings-stack-block">
-              <label class="switch-label settings-row" for="demoHitokotoEnabled">
-                <span>使用隨機一言</span>
-                <input type="checkbox" role="switch" id="demoHitokotoEnabled">
-              </label>
-            </div>
-            <div class="settings-stack-block">
-              <label for="demoHitokotoLanguage" class="settings-sublabel">顯示語言</label>
-              <select id="demoHitokotoLanguage" class="text-input select-glass">
-                <option value="original">繁體中文（OpenCC）</option>
-                <option value="en">English（需瀏覽器翻譯支援）</option>
-                <option value="ja">日本語（需瀏覽器翻譯支援）</option>
-              </select>
-            </div>
-            <div class="settings-stack-block settings-stack-last">
-              <div class="settings-switch-grid">
-                <label class="switch-label settings-row-compact" for="demoHitokotoSpeaker">
-                  <span>顯示角色／作者</span>
-                  <input type="checkbox" role="switch" id="demoHitokotoSpeaker" checked>
+            <div class="settings-card-body">
+              <div
+                id="demoColorSchemeOptions"
+                class="theme-scheme-grid"
+                role="radiogroup"
+                aria-label="色彩主題"
+              ></div>
+              <div
+                id="demoColorPreview"
+                class="mt-2.5 grid h-3 grid-cols-5 overflow-hidden rounded-[3px] border border-white/[.12]"
+                aria-label="主題配色預覽"
+              ></div>
+
+              <div class="mt-3.5 grid gap-3.5 border-t border-white/[.08] pt-3 sm:grid-cols-2">
+                <label class="grid gap-1">
+                  <span class="flex items-center justify-between gap-2 text-xs font-medium text-[var(--muted)]">
+                    <span>色彩飽和度</span>
+                    <output
+                      id="demoColorfulnessValue"
+                      class="text-xs font-semibold tabular-nums text-[var(--primary)]"
+                      for="demoColorfulness"
+                    >1</output>
+                  </span>
+                  <input
+                    id="demoColorfulness"
+                    class="settings-range"
+                    type="range"
+                    min="0.5"
+                    max="1.5"
+                    step="0.05"
+                    value="1"
+                  />
                 </label>
-                <label class="switch-label settings-row-compact" for="demoHitokotoSource">
-                  <span>顯示作品／出處</span>
-                  <input type="checkbox" role="switch" id="demoHitokotoSource" checked>
+
+                <label class="grid gap-1">
+                  <span class="flex items-center justify-between gap-2 text-xs font-medium text-[var(--muted)]">
+                    <span>主題亮度</span>
+                    <output
+                      id="demoThemeBrightnessValue"
+                      class="text-xs font-semibold tabular-nums text-[var(--primary)]"
+                      for="demoThemeBrightness"
+                    >1</output>
+                  </span>
+                  <input
+                    id="demoThemeBrightness"
+                    class="settings-range"
+                    type="range"
+                    min="0.5"
+                    max="1.5"
+                    step="0.05"
+                    value="1"
+                  />
                 </label>
               </div>
             </div>
+          </details>
+
+          <details id="demoCardBackground" class="settings-card" name="settings-cards">
+            <summary class="settings-card-trigger">
+              <span class="flex min-w-0 items-center gap-2.5">
+                <span id="demoIconBackground" class="settings-card-icon" aria-hidden="true">
+                  <i data-icon="image" class="h-4 w-4"></i>
+                </span>
+                <span class="settings-card-title truncate">背景圖片</span>
+              </span>
+              <span class="flex shrink-0 items-center gap-2.5">
+                <span id="demoSummaryBackground" class="settings-card-summary tabular-nums">100% · 模糊 0%</span>
+                <span class="settings-card-chevron" aria-hidden="true">
+                  <i data-icon="chevron-down" class="h-4 w-4"></i>
+                </span>
+              </span>
+            </summary>
+
+            <div class="settings-card-body">
+              <div class="flex flex-wrap items-center justify-between gap-2.5">
+                <span class="text-xs font-medium text-[var(--muted)]">自訂背景圖片</span>
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    id="demoBackgroundChoose"
+                    class="settings-glass-button"
+                    type="button"
+                  >
+                    <i data-icon="image-up" class="h-3.5 w-3.5"></i>
+                    <span>選擇背景</span>
+                  </button>
+                  <button
+                    id="demoRemoveBackground"
+                    class="settings-danger-button"
+                    type="button"
+                  >
+                    <i data-icon="image-minus" class="h-3.5 w-3.5"></i>
+                    <span>移除背景</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="mt-3.5 grid gap-3.5 border-t border-white/[.08] pt-3 sm:grid-cols-2">
+                <label class="grid gap-1">
+                  <span class="flex items-center justify-between gap-2 text-xs font-medium text-[var(--muted)]">
+                    <span>背景亮度</span>
+                    <output
+                      id="brightnessValue"
+                      class="text-xs font-semibold tabular-nums text-[var(--primary)]"
+                      for="brightness"
+                    >100%</output>
+                  </span>
+                  <input
+                    id="brightness"
+                    class="settings-range"
+                    type="range"
+                    min="0"
+                    max="200"
+                    step="5"
+                    value="100"
+                  />
+                </label>
+
+                <label class="grid gap-1">
+                  <span class="flex items-center justify-between gap-2 text-xs font-medium text-[var(--muted)]">
+                    <span>背景模糊</span>
+                    <output
+                      id="backgroundBlurValue"
+                      class="text-xs font-semibold tabular-nums text-[var(--primary)]"
+                      for="backgroundBlur"
+                    >0%</output>
+                  </span>
+                  <input
+                    id="backgroundBlur"
+                    class="settings-range"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    value="0"
+                  />
+                </label>
+              </div>
+            <div class="mt-3 border-t border-white/[.08] pt-3">
+                <label class="settings-row"><span class="text-sm font-medium">捲動視差效果</span><input id="motionToggle" type="checkbox" role="switch" class="settings-switch" checked></label>
+              </div>
+            </div>
+          </details>
+
+          <details id="demoCardFeatures" class="settings-card" name="settings-cards">
+            <summary class="settings-card-trigger">
+              <span class="flex min-w-0 items-center gap-2.5">
+                <span id="demoIconFeatures" class="settings-card-icon" aria-hidden="true">
+                  <i data-icon="sparkles" class="h-4 w-4"></i>
+                </span>
+                <span class="settings-card-title truncate">課表與語錄</span>
+              </span>
+              <span class="flex shrink-0 items-center gap-2.5">
+                <span id="demoSummaryFeatures" class="settings-card-summary">日間部 · 一言關</span>
+                <span class="settings-card-chevron" aria-hidden="true">
+                  <i data-icon="chevron-down" class="h-4 w-4"></i>
+                </span>
+              </span>
+            </summary>
+
+            <div class="settings-card-body pb-14">
+              <div class="divide-y divide-white/[.08]">
+                <div class="pb-3.5">
+                  <span id="demoProgramDropdownLabel" class="block text-xs font-medium text-[var(--muted)]">
+                    課表學制
+                  </span>
+                  <select id="demoAcademicProgram" hidden><option value="day">日間部</option><option value="evening">進修部夜間班</option><option value="weekend">進修部假日班</option></select>
+                  <div id="demoProgramDropdown" class="relative mt-2">
+                    <button
+                      id="demoProgramTrigger"
+                      type="button"
+                      class="group flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[5px] border border-white/[.14] bg-white/[.07] py-2 pl-3.5 pr-3 text-left text-sm font-semibold text-[var(--foreground)] backdrop-blur-[12px] transition duration-150 hover:border-white/[.22] hover:bg-white/[.10] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--primary-ring)] disabled:cursor-wait disabled:opacity-50"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                      aria-controls="demoAcademicProgram-options"
+                      aria-labelledby="demoProgramDropdownLabel demoProgramDropdownValue"
+                    >
+                      <span id="demoProgramDropdownValue">日間部</span>
+                      <span id="demoProgramChevron" class="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] bg-white/[.07] text-[var(--muted)] transition-transform duration-200 group-hover:text-[var(--foreground)]" aria-hidden="true">
+                        <i data-icon="chevron-down" class="h-4 w-4"></i>
+                      </span>
+                    </button>
+                    <div
+                      id="demoAcademicProgram-options"
+                      role="listbox"
+                      aria-label="學制"
+                      aria-hidden="true"
+                      data-state="closed"
+                      inert
+                      class="academic-program-dropdown-menu absolute inset-x-0 top-full z-50 mt-2 origin-top rounded-[6px] border border-white/[.17] bg-[rgba(28,23,32,.98)] p-1.5 shadow-[0_18px_38px_rgba(0,0,0,.40)] backdrop-blur-[22px] backdrop-saturate-[150%]"
+                    >
+                      <button type="button" role="option" data-academic-program="day" data-value="day" aria-selected="true" tabindex="-1"
+                        class="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[5px] border border-transparent px-3 text-left text-sm font-medium text-[var(--foreground)] transition duration-150 hover:border-white/[.11] hover:bg-white/[.085] focus-visible:border-[var(--primary-ring)] focus-visible:bg-[var(--primary-soft)] focus-visible:outline-none">
+                        <span>日間部</span>
+                        <span data-academic-check class="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] bg-[var(--primary-soft)] text-[var(--primary)]" aria-hidden="true">
+                          <i data-icon="check" class="h-3.5 w-3.5"></i>
+                        </span>
+                      </button>
+                      <button type="button" role="option" data-academic-program="evening" data-value="evening" aria-selected="false" tabindex="-1"
+                        class="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[5px] border border-transparent px-3 text-left text-sm font-medium text-[var(--foreground)] transition duration-150 hover:border-white/[.11] hover:bg-white/[.085] focus-visible:border-[var(--primary-ring)] focus-visible:bg-[var(--primary-soft)] focus-visible:outline-none">
+                        <span>進修部夜間班</span>
+                        <span data-academic-check class="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] bg-[var(--primary-soft)] text-[var(--primary)] opacity-0" aria-hidden="true">
+                          <i data-icon="check" class="h-3.5 w-3.5"></i>
+                        </span>
+                      </button>
+                      <button type="button" role="option" data-academic-program="weekend" data-value="weekend" aria-selected="false" tabindex="-1"
+                        class="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[5px] border border-transparent px-3 text-left text-sm font-medium text-[var(--foreground)] transition duration-150 hover:border-white/[.11] hover:bg-white/[.085] focus-visible:border-[var(--primary-ring)] focus-visible:bg-[var(--primary-soft)] focus-visible:outline-none">
+                        <span>進修部假日班</span>
+                        <span data-academic-check class="grid h-6 w-6 shrink-0 place-items-center rounded-[4px] bg-[var(--primary-soft)] text-[var(--primary)] opacity-0" aria-hidden="true">
+                          <i data-icon="check" class="h-3.5 w-3.5"></i>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <label class="settings-row cursor-pointer">
+                  <span class="text-sm font-medium text-[var(--foreground)]">使用隨機一言</span>
+                  <input id="demoHitokotoEnabled" type="checkbox" role="switch" class="settings-switch" />
+                </label>
+
+                <div class="py-3.5">
+                  <span id="demoLanguageLabel" class="block text-xs font-medium text-[var(--muted)]">顯示語言</span>
+                  <select id="demoHitokotoLanguage" hidden><option value="original">繁體中文（OpenCC）</option><option value="en">English（需瀏覽器支援翻譯）</option><option value="ja">日本語（需瀏覽器支援翻譯）</option></select>
+                  <div id="demoLanguageDropdown" class="relative mt-2">
+                    <button id="demoLanguageTrigger" type="button"
+                      class="hitokoto-language-trigger"
+                      aria-haspopup="listbox" aria-expanded="false" aria-controls="demoHitokotoLanguage-options"
+                      aria-labelledby="demoLanguageLabel demoLanguageValue">
+                      <span id="demoLanguageValue">繁體中文（OpenCC）</span>
+                      <span id="demoLanguageChevron" class="hitokoto-language-chevron" aria-hidden="true">
+                        <i data-icon="chevron-down" class="h-4 w-4"></i>
+                      </span>
+                    </button>
+                    <div id="demoHitokotoLanguage-options" class="hitokoto-language-menu"
+                      role="listbox" aria-label="一言顯示語言" data-state="closed" aria-hidden="true" inert>
+                      <button type="button" class="hitokoto-language-option" role="option"
+                        data-hitokoto-language="original" data-value="original" aria-selected="true" tabindex="-1">
+                        <span>繁體中文（OpenCC）</span>
+                        <span data-hitokoto-check class="hitokoto-language-check" aria-hidden="true">
+                          <i data-icon="check" class="h-3.5 w-3.5"></i>
+                        </span>
+                      </button>
+                      <button type="button" class="hitokoto-language-option" role="option"
+                        data-hitokoto-language="en" data-value="en" aria-selected="false" tabindex="-1">
+                        <span>English（需瀏覽器支援翻譯）</span>
+                        <span data-hitokoto-check class="hitokoto-language-check" aria-hidden="true">
+                          <i data-icon="check" class="h-3.5 w-3.5"></i>
+                        </span>
+                      </button>
+                      <button type="button" class="hitokoto-language-option" role="option"
+                        data-hitokoto-language="ja" data-value="ja" aria-selected="false" tabindex="-1">
+                        <span>日本語（需瀏覽器支援翻譯）</span>
+                        <span data-hitokoto-check class="hitokoto-language-check" aria-hidden="true">
+                          <i data-icon="check" class="h-3.5 w-3.5"></i>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <fieldset class="pt-3">
+                  <legend class="mb-1.5 text-xs font-medium text-[var(--muted)]">顯示來源資訊</legend>
+                  <div class="grid gap-1 sm:grid-cols-2 sm:gap-5">
+                    <label class="hitokoto-attribution-option">
+                      <span>顯示角色／作者</span>
+                      <input id="demoHitokotoSpeaker" type="checkbox" role="switch" checked class="settings-switch">
+                    </label>
+                    <label class="hitokoto-attribution-option">
+                      <span>顯示作品／出處</span>
+                      <input id="demoHitokotoSource" type="checkbox" role="switch" checked class="settings-switch">
+                    </label>
+                  </div>
+                </fieldset>
+              </div>
+            </div>
+          </details>
+
+          <details id="demoCardSystem" class="settings-card">
+            <summary class="settings-card-trigger">
+              <span class="flex min-w-0 items-center gap-2.5">
+                <span class="settings-card-icon settings-card-icon--neutral" aria-hidden="true">
+                  <i data-icon="wrench" class="h-4 w-4"></i>
+                </span>
+                <span class="settings-card-title truncate">系統維護</span>
+              </span>
+              <span class="flex shrink-0 items-center gap-2.5">
+                <span class="settings-card-summary">重啟 / 更新</span>
+                <span class="settings-card-chevron" aria-hidden="true">
+                  <i data-icon="chevron-down" class="h-4 w-4"></i>
+                </span>
+              </span>
+            </summary>
+
+            <div class="settings-card-body divide-y divide-white/[.08]">
+              <div class="flex flex-col gap-2.5 pb-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="min-w-0">
+                  <strong class="block text-sm font-medium text-[var(--foreground)]">重新啟動 Server</strong>
+                  <p
+                    id="demoRestartStatus"
+                    class="mt-0.5 text-xs leading-5 text-[var(--muted)]"
+                    aria-live="polite"
+                  >
+                    模擬重新啟動，不會修改任何伺服器。
+                  </p>
+                </div>
+
+                <button
+                  id="demoRestartServer"
+                  class="settings-glass-button shrink-0 disabled:cursor-wait disabled:opacity-50"
+                  type="button"
+                >
+                  <span
+                    id="debugRestartIcon"
+                    class="inline-flex h-4 w-4 items-center justify-center"
+                    aria-hidden="true"
+                  >
+                    <i data-icon="rotate-cw" class="h-4 w-4"></i>
+                  </span>
+                  <span>重新啟動</span>
+                </button>
+              </div>
+
+              <div class="flex flex-col gap-2.5 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="min-w-0">
+                  <strong class="block text-sm font-medium text-[var(--foreground)]">更新 Server</strong>
+                  <p
+                    id="demoUpdateStatus"
+                    class="mt-0.5 text-xs leading-5 text-[var(--muted)]"
+                    aria-live="polite"
+                  >
+                    模擬檢查更新，不執行真正的更新。
+                  </p>
+                </div>
+
+                <button
+                  id="demoUpdateServer"
+                  class="settings-glass-button shrink-0 disabled:cursor-wait disabled:opacity-50"
+                  type="button"
+                >
+                  <span
+                    id="debugUpdateIcon"
+                    class="inline-flex h-4 w-4 items-center justify-center"
+                    aria-hidden="true"
+                  >
+                    <i data-icon="download" class="h-4 w-4"></i>
+                  </span>
+                  <span>檢查更新</span>
+                </button>
+              </div>
+            <div class="pt-3">
+                <strong class="block text-sm font-medium">示範頁面</strong>
+                <p class="mt-0.5 text-xs leading-5 text-[var(--muted)]">所有連結只開啟公開範例，不連線至實際校務系統。</p>
+                <nav class="demo-tour" aria-label="其他示範頁面"><a class="settings-glass-button" href="./exam-paper.html">試卷工作室</a><a class="settings-glass-button" href="./access-login.html">Access 登入</a><a class="settings-glass-button" href="./server-login.html">Server 登入</a><a class="settings-glass-button" href="./launch.html">啟動頁面</a></nav>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <footer class="shrink-0 flex flex-wrap items-center justify-between gap-3 border-t border-white/[.08] px-4 py-3 sm:px-5">
+          <p
+            id="demoFeatureStatus"
+            class="min-h-5 flex-1 text-xs font-medium text-[var(--muted)]"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <div class="flex items-center gap-2">
+            <button
+              id="resetAppearance"
+              class="settings-ghost-button"
+              type="button"
+            >
+              恢復預設
+            </button>
+            <button
+              id="demoThemeApply"
+              class="portal-button min-h-[42px] rounded-[5px] px-4 text-sm font-semibold"
+              type="button"
+            >
+              套用設定
+            </button>
+          </div>
+        </footer>
+      </section>
+    </dialog>
+
+  <dialog
+      id="shortcutDialog"
+      closedby="any"
+      class="fixed inset-0 m-auto max-h-[90vh] w-[calc(100%_-_1.5rem)] max-w-xl overflow-y-auto bg-transparent p-0 text-[var(--foreground)] backdrop:bg-black/65 backdrop:backdrop-blur-sm"
+      aria-labelledby="shortcutTitle"
+    >
+      <section class="rounded-[8px] border border-white/[.12] bg-[rgba(14,12,16,.97)] p-4 shadow-[0_24px_80px_rgba(0,0,0,.46)] backdrop-blur-[22px] sm:p-5">
+        <header class="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="shortcutTitle" class="text-lg font-semibold">自訂捷徑</h2>
+            <p class="mt-1 text-xs font-medium text-[var(--muted)]">
+              新增外部網站，釘選後會顯示在首頁。僅儲存在此瀏覽器。
+            </p>
+          </div>
+          <button type="button" id="shortcutClose" data-close="shortcutDialog"
+            class="custom-link-control grid h-10 w-10 shrink-0 place-items-center rounded-[5px]"
+            aria-label="關閉自訂捷徑">
+            <i data-icon="x" class="h-5 w-5" aria-hidden="true"></i>
+          </button>
+        </header>
+
+        <form id="shortcutForm" class="mt-5 grid gap-3">
+          <label class="grid gap-1.5 text-sm font-semibold" for="shortcutName">
+            名稱
+            <input id="shortcutName" name="title" type="text" maxlength="60" required
+              placeholder="例如：校務表單"
+              class="min-h-12 w-full rounded-[5px] border border-white/[.12] bg-white/[.07] px-3 text-sm font-medium outline-none focus:border-[var(--primary)] focus:ring-4 focus:ring-[var(--primary-ring)]" />
+          </label>
+          <label class="grid gap-1.5 text-sm font-semibold" for="shortcutUrl">
+            網址
+            <input id="shortcutUrl" name="url" type="url" maxlength="2048" required
+              placeholder="https://example.com/"
+              class="min-h-12 w-full rounded-[5px] border border-white/[.12] bg-white/[.07] px-3 text-sm font-medium outline-none focus:border-[var(--primary)] focus:ring-4 focus:ring-[var(--primary-ring)]" />
+          </label>
+          <label class="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <input id="shortcutPinned" type="checkbox" checked
+              class="h-4 w-4 accent-[var(--primary)]" />
+            釘選到首頁
+          </label>
+          <p id="shortcutError" class="min-h-5 text-sm font-medium text-[var(--muted)]"
+            role="status" aria-live="polite"></p>
+          <div class="flex flex-wrap justify-end gap-2">
+            <button id="cancelShortcutEdit" type="button" hidden
+              class="portal-button min-h-11 rounded-[5px] px-4 text-sm font-semibold">
+              取消編輯
+            </button>
+            <button id="shortcutSubmit" type="submit"
+              class="portal-button min-h-11 rounded-[5px] px-4 text-sm font-semibold">
+              新增捷徑
+            </button>
+          </div>
+        </form>
+
+        <div class="mt-5 border-t border-white/[.12] pt-4">
+          <h3 class="mb-2 text-sm font-semibold">已儲存捷徑</h3>
+          <div id="shortcutManagerList" class="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2"></div>
+        </div>
+      </section>
+    </dialog>
+  <dialog
+      id="demoAccountDialog" closedby="any"
+      class="fixed inset-0 m-auto w-[calc(100%_-_1.5rem)] max-w-lg bg-transparent p-0 text-[var(--foreground)] backdrop:bg-black/65 backdrop:backdrop-blur-sm"
+      aria-labelledby="demoAccountTitle"
+    >
+      <form id="demoAccountForm"
+        class="rounded-[8px] border border-white/[.12] bg-[rgba(14,12,16,.94)] p-4 shadow-[0_24px_80px_rgba(0,0,0,.46)] backdrop-blur-[22px] backdrop-saturate-[170%] sm:p-5"
+      >
+        <header class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div
+              class="grid h-11 w-11 shrink-0 place-items-center icon-tile"
+              aria-hidden="true"
+            >
+              <i data-icon="user-round" class="h-5 w-5"></i>
+            </div>
+            <div>
+              <h2 id="demoAccountTitle" class="text-lg font-semibold tracking-[-0.025em]">
+                帳號設定
+              </h2>
+              <p class="mt-0.5 text-xs font-medium text-[var(--muted)]">
+                自訂顯示名稱與帳號圖片。
+              </p>
+            </div>
+          </div>
+
+          <button
+            id="demoAccountClose" data-close="demoAccountDialog"
+            class="grid h-10 w-10 shrink-0 place-items-center rounded-[5px] border border-white/[.12] bg-white/[.07] text-[var(--muted)] transition hover:border-white/[.18] hover:bg-white/[.10] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--primary-ring)]"
+            type="button"
+            aria-label="關閉帳號設定"
+          >
+            <i data-icon="x" class="h-5 w-5"></i>
+          </button>
+        </header>
+
+        <div class="mt-5 flex items-center gap-4 rounded-[6px] border border-white/[.10] bg-white/[.045] p-3">
+          <div
+            class="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden icon-tile"
+          >
+            <img
+              id="demoAvatarPreview" hidden
+              class="h-full w-full object-cover"
+              alt="帳號圖片預覽"
+            />
+            <span id="demoAvatarPreviewFallback" class="grid h-full w-full place-items-center">
+              <i data-icon="user-round" class="h-7 w-7"></i>
+            </span>
+          </div>
+
+          <div class="min-w-0 flex-1">
+            <strong class="block text-sm font-semibold">帳號頭像</strong>
+            <p class="mt-1 text-xs font-medium leading-5 text-[var(--muted)]">
+              頭像僅儲存在此瀏覽器（上限 2 MB）。
+            </p>
+            <input id="demoAvatarFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+            <div class="mt-3 flex flex-wrap gap-2">
+              <button
+                id="demoAvatarChoose"
+                class="portal-button inline-flex min-h-[40px] items-center gap-2 rounded-[5px] px-3 text-xs font-semibold"
+                type="button"
+              >
+                <i data-icon="image-up" class="h-4 w-4"></i>
+                <span>選擇圖片</span>
+              </button>
+              <button
+                id="demoRemoveAvatar"
+                class="portal-button inline-flex min-h-[40px] items-center gap-2 rounded-[5px] px-3 text-xs font-semibold"
+                type="button"
+              >
+                <i data-icon="image-minus" class="h-4 w-4"></i>
+                <span>移除</span>
+              </button>
+            </div>
           </div>
         </div>
-      </details>
-    </div>
 
-    <div class="settings-modal-footer">
-      <p id="demoFeatureStatus" class="form-error" role="status" aria-live="polite"></p>
-      <div class="settings-footer-actions">
-        <button type="button" class="ghost-button" id="resetAppearance">恢復預設</button>
-        <button type="button" class="primary-button" data-close="settingsDialog">完成</button>
-      </div>
-    </div>
-  </dialog>
+        <label class="mt-5 grid gap-2">
+          <span class="text-sm font-semibold">顯示名稱</span>
+          <input
+            id="demoUsernameInput"
+            class="min-h-[46px] w-full rounded-[5px] border border-white/[.12] bg-white/[.07] px-3 text-sm font-semibold text-[var(--foreground)] outline-none transition placeholder:text-[var(--faint)] focus:border-[var(--primary)] focus:ring-4 focus:ring-[var(--primary-ring)]"
+            type="text"
+            maxlength="40"
+            autocomplete="nickname"
+            placeholder="User"
+          />
+          <span class="text-xs font-medium text-[var(--muted)]">
+            首頁會用這個名稱向你打招呼。
+          </span>
+        </label>
 
-  <dialog id="shortcutDialog" class="modal" closedby="any" aria-labelledby="shortcutTitle">
-    <div class="modal-head"><div class="modal-heading"><h2 id="shortcutTitle">新增 / 管理捷徑</h2></div><button class="close-button" type="button" data-close="shortcutDialog" aria-label="關閉"><i class="icon" data-icon="close"></i></button></div>
-    <p class="modal-description">新增自己的常用連結。這些捷徑只保存在目前瀏覽器，與真正的 ePortal 資料無關。</p>
-    <form id="shortcutForm">
-      <label class="field-label" for="shortcutName">名稱</label><input class="text-input" id="shortcutName" name="name" placeholder="例如：我的常用網站" maxlength="48" required>
-      <label class="field-label" for="shortcutUrl">連結網址</label><input class="text-input" id="shortcutUrl" name="url" placeholder="https://example.com" inputmode="url" required>
-      <p class="form-error" id="shortcutError" role="alert" aria-live="polite"></p>
-      <div class="modal-actions"><button type="button" class="secondary-button" id="cancelShortcutEdit" hidden>取消編輯</button><button type="submit" class="primary-button" id="shortcutSubmit"><i class="icon" data-icon="plus"></i> 新增捷徑</button></div>
-    </form>
-    <div class="manager-divider"></div><h3 class="manager-title">已儲存的捷徑</h3><div id="shortcutManagerList" class="manager-list"></div>
-  </dialog>
-  <dialog id="demoAccountDialog" class="modal" closedby="any" aria-labelledby="demoAccountTitle">
-    <div class="modal-head"><div class="modal-heading"><h2 id="demoAccountTitle">個人資料</h2></div><button class="close-button" type="button" data-close="demoAccountDialog" aria-label="關閉"><i class="icon" data-icon="close"></i></button></div>
-    <p class="modal-description">顯示名稱與頭像只保存在目前的瀏覽器，不會寫入任何真實學生資料。</p>
-    <form id="demoAccountForm"><label class="field-label" for="demoUsernameInput">顯示名稱</label><input class="text-input" type="text" id="demoUsernameInput" maxlength="40" required>
-    <label class="field-label" for="demoAvatarFile">上傳頭像（最大 2 MB）</label><input class="text-input" id="demoAvatarFile" type="file" accept="image/png,image/jpeg,image/webp">
-    <div class="modal-actions"><button class="secondary-button" type="button" id="demoRemoveAvatar">移除頭像</button><button class="primary-button" type="submit">儲存</button></div></form>
-  </dialog>
+        <p
+          id="demoAccountStatus"
+          class="mt-3 min-h-5 text-sm font-medium text-[var(--muted)]"
+          aria-live="polite"
+        ></p>
+
+        <footer class="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            id="demoAccountCancel" data-close="demoAccountDialog"
+            class="portal-button min-h-[44px] rounded-[5px] px-4 text-sm font-semibold"
+            type="button"
+          >
+            取消
+          </button>
+          <button
+            id="demoAccountSave"
+            class="portal-button min-h-[44px] rounded-[5px] px-4 text-sm font-semibold"
+            type="submit"
+          >
+            儲存
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  <dialog
+      id="demoBackgroundDialog" closedby="any"
+      class="fixed inset-0 m-auto w-[calc(100%_-_1.5rem)] max-w-xl bg-transparent p-0 text-[var(--foreground)] backdrop:bg-black/65 backdrop:backdrop-blur-sm"
+      aria-labelledby="demoBackgroundTitle"
+      aria-describedby="demoBackgroundDescription"
+    >
+      <section
+        class="rounded-[8px] border border-white/[.12] bg-[rgba(14,12,16,.94)] p-4 shadow-[0_24px_80px_rgba(0,0,0,.46)] backdrop-blur-[22px] backdrop-saturate-[170%] sm:p-5"
+      >
+        <header class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div
+              class="grid h-11 w-11 shrink-0 place-items-center icon-tile"
+              aria-hidden="true"
+            >
+              <i data-icon="image-up" class="h-5 w-5"></i>
+            </div>
+            <div class="min-w-0">
+              <h2 id="demoBackgroundTitle" class="text-lg font-semibold tracking-[-0.025em]">
+                選擇背景
+              </h2>
+              <p id="demoBackgroundDescription" class="mt-1 text-sm font-medium text-[var(--muted)]">
+                拖曳圖片、選擇檔案，或直接從剪貼簿貼上。
+              </p>
+            </div>
+          </div>
+
+          <button
+            id="demoBackgroundClose"
+            class="grid h-10 w-10 shrink-0 place-items-center rounded-[5px] border border-white/[.12] bg-white/[.07] text-[var(--muted)] transition hover:border-white/[.18] hover:bg-white/[.10] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--primary-ring)]"
+            type="button"
+            aria-label="關閉背景選擇器"
+          >
+            <i data-icon="x" class="h-5 w-5"></i>
+          </button>
+        </header>
+
+        <input id="demoBackgroundFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        <div
+          id="demoBackgroundDropzone" tabindex="0"
+          class="mt-5 grid min-h-56 place-items-center gap-4 rounded-[8px] border border-dashed border-white/[.18] bg-white/[.035] p-5 text-center transition duration-150"
+        >
+          <div
+            class="grid h-14 w-14 place-items-center icon-tile"
+            aria-hidden="true"
+          >
+            <i data-icon="image-plus" class="h-6 w-6"></i>
+          </div>
+          <div>
+            <strong class="block text-base font-semibold">拖曳圖片到這裡</strong>
+            <span class="mt-1 block text-sm font-medium text-[var(--muted)]">
+              支援 PNG、JPG、WEBP、GIF，最大 3 MB，僅儲存在此瀏覽器。
+            </span>
+          </div>
+          <button
+            id="demoChooseBackgroundFile"
+            class="portal-button inline-flex min-h-[46px] items-center justify-center gap-2 rounded-[5px] px-4 text-sm font-semibold"
+            type="button"
+          >
+            <i data-icon="folder-open" class="h-4 w-4"></i>
+            <span>從檔案選擇</span>
+          </button>
+        </div>
+
+        <div class="mt-3 flex items-start gap-2 rounded-[5px] border border-white/[.10] bg-white/[.045] px-3 py-2.5 text-sm font-medium text-[var(--muted)]">
+          <i data-icon="clipboard-paste" class="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]"></i>
+          <span><strong class="text-[var(--foreground)]">直接貼上：</strong>複製圖片後，在這個視窗開啟時按 Ctrl+V 或 ⌘V。</span>
+        </div>
+
+        <div
+          id="demoBackgroundPreview" hidden
+          class="mt-4 overflow-hidden rounded-[8px] border border-white/[.12] bg-white/[.04]"
+        >
+          <img
+            id="demoBackgroundPreviewImage"
+            class="max-h-72 w-full bg-black/20 object-contain"
+            alt="Selected background preview"
+          />
+          <div class="flex items-center gap-3 p-3">
+            <div
+              class="grid h-10 w-10 shrink-0 place-items-center rounded-[5px] border border-white/[.12] bg-white/[.07] text-[var(--primary)]"
+              aria-hidden="true"
+            >
+              <i data-icon="image" class="h-4 w-4"></i>
+            </div>
+            <div class="min-w-0">
+              <strong id="demoBackgroundPreviewName" class="block truncate text-sm font-semibold">Selected image</strong>
+              <span id="demoBackgroundPreviewSource" class="mt-0.5 block text-xs font-medium text-[var(--muted)]">Ready to use</span>
+            </div>
+          </div>
+        </div>
+
+        <p
+          id="demoBackgroundStatus"
+          class="mt-3 min-h-5 text-sm font-medium text-[var(--muted)]"
+          aria-live="polite"
+        ></p>
+
+        <footer class="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            id="demoBackgroundCancel"
+            class="portal-button min-h-[44px] rounded-[5px] px-4 text-sm font-semibold"
+            type="button"
+          >
+            取消
+          </button>
+          <button
+            id="demoBackgroundApply"
+            class="portal-button inline-flex min-h-[44px] items-center gap-2 rounded-[5px] px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+            type="button"
+            disabled
+          >
+            <i data-icon="check" class="h-4 w-4"></i>
+            <span>使用這張背景</span>
+          </button>
+        </footer>
+      </section>
+    </dialog>
+
   <dialog id="demoServerDialog" class="modal" closedby="any" aria-labelledby="demoServerTitle">
-    <div class="modal-head"><div class="modal-heading"><h2 id="demoServerTitle">Server 控制台</h2></div><button class="close-button" type="button" data-close="demoServerDialog" aria-label="關閉"><i class="icon" data-icon="close"></i></button></div>
-    <div class="notice-inline"><i class="icon" data-icon="alert"></i> 此為靜態展示。登入、SSO、登出、更新與重新啟動均不會操作真正的伺服器。</div>
-    <div class="demo-server-details"><span>Server ePortal</span><strong>Demo mode · 模擬已連線</strong><span>版本與部署</span><strong>GitHub Pages · Static preview</strong></div>
+    <div class="modal-head"><div class="modal-heading"><h2 id="demoServerTitle">模擬登出</h2></div><button class="close-button" type="button" data-close="demoServerDialog" aria-label="關閉"><i class="icon" data-icon="close"></i></button></div>
+    <p class="modal-description">此為靜態展示。不會登入、登出或修改真正的伺服器。</p>
     <p id="demoServerProgress" class="form-error" role="status" aria-live="polite"></p>
-    <div class="modal-actions"><button class="secondary-button" type="button" id="demoUpdateServer">模擬更新</button><button class="primary-button" type="button" id="demoRestartServer">模擬重新啟動</button></div>
+    <div class="modal-actions"><button class="secondary-button" type="button" data-close="demoServerDialog">取消</button><button class="primary-button" type="button" id="demoServerLogoutConfirm">模擬登出</button></div>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
