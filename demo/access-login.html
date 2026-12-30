@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
+    <meta name="referrer" content="no-referrer">
+    <title>Sign in · NUTC Portal · Demo</title>
+    <style>
+      @font-face {
+        font-family: "Albert Sans";
+        src: url("../public/fonts/albert-sans.woff2") format("woff2");
+        font-weight: 100 900;
+        font-display: swap;
+      }
+
+      :root {
+        color-scheme: dark;
+        font-family:
+          "Albert Sans", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei",
+          ui-sans-serif, system-ui, sans-serif;
+        background: #0c0a0e;
+        color: #f7f1f6;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        overflow-x: hidden;
+        background:
+          radial-gradient(circle at 18% 8%, rgba(230,164,173,.18), transparent 34rem),
+          radial-gradient(circle at 82% 0%, rgba(232,184,109,.10), transparent 30rem),
+          linear-gradient(180deg, #17121b 0%, #100d13 58%, #09080a 100%);
+      }
+
+      .shell {
+        width: min(100%, 460px);
+        border: 1px solid rgba(255,255,255,.12);
+        border-radius: 8px;
+        background: rgba(12,10,14,.48);
+        box-shadow: 0 24px 80px rgba(0,0,0,.42);
+        backdrop-filter: blur(22px) saturate(170%);
+        padding: 24px;
+      }
+
+      .brand {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+      }
+
+      .mark {
+        width: 52px;
+        height: 52px;
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        border-radius: 8px;
+        color: #ebb4bc;
+        border: 1px solid rgba(255,255,255,.06);
+        background: #2c202a;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(1.6rem, 6vw, 2.2rem);
+        font-weight: 300;
+        letter-spacing: -.03em;
+        line-height: 1.05;
+      }
+
+      .copy {
+        margin: 22px 0 0;
+        color: rgba(247,241,246,.78);
+        font-size: 14px;
+        line-height: 1.65;
+      }
+
+      .access {
+        margin-top: 20px;
+        padding: 14px;
+        border: 1px solid rgba(255,255,255,.10);
+        border-radius: 6px;
+        background: rgba(255,255,255,.045);
+      }
+
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+
+      .shield {
+        width: 38px;
+        height: 38px;
+        display: grid;
+        place-items: center;
+        border-radius: 8px;
+        color: #ebb4bc;
+        background: #2c202a;
+        border: 1px solid rgba(255,255,255,.06);
+      }
+
+      .access strong {
+        display: block;
+        font-size: 13px;
+      }
+
+      .access span {
+        display: block;
+        margin-top: 2px;
+        color: rgba(247,241,246,.72);
+        font-size: 11px;
+        line-height: 1.45;
+      }
+
+      .button {
+        margin-top: 18px;
+        min-height: 48px;
+        width: 100%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(230,164,173,.72);
+        color: #17121b;
+        background: #e6a4ad;
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 800;
+        box-shadow: 0 1px 2px rgba(0,0,0,.18);
+        transition:
+          transform 150ms ease,
+          filter 150ms ease,
+          background-color 150ms ease;
+      }
+
+      .button:hover {
+        transform: translateY(-1px);
+        filter: brightness(1.04);
+      }
+
+      .button:focus-visible {
+        outline: 4px solid rgba(230,164,173,.28);
+        outline-offset: 2px;
+      }
+
+      .fine {
+        margin: 14px 0 0;
+        text-align: center;
+        color: rgba(247,241,246,.66);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .button {
+          transition: none;
+        }
+      }
+    </style>
+    <link rel="stylesheet" href="./welcome.css" />
+    <link rel="icon" href="../public/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body class="welcome-access-page" data-page="access">
+    <aside class="welcome-demo-ribbon" role="note">
+      <span class="welcome-demo-badge"><span></span> DEMO MODE</span>
+      <span class="welcome-demo-disclaimer">Fictional preview · No authentication or personal data</span>
+      <a href="./index.html" class="welcome-demo-home">Dashboard</a>
+    </aside>
+    <main class="shell">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">
+          <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" opacity=".45" d="M5.5 13.2v4c1.6 1.9 3.8 2.8 6.5 2.8s4.9-.9 6.5-2.8v-4L12 16.5z"/><path fill="currentColor" stroke="none" d="M12 4 23 9.5 12 15 1 9.5z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M21.3 10.5v6"/></svg>
+        </div>
+        <div>
+          <h1>NUTC Portal</h1>
+        </div>
+      </div>
+
+      <p class="copy">
+        Preview the Cloudflare Access sign-in step before the Portal dashboard, server
+        session, settings, and ePortal launch tools. This is a fictional demo.
+      </p>
+
+      <section class="access">
+        <div class="row">
+          <div class="shield" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" opacity=".45" d="M12 2 4 5v6.5c0 5 3.3 8.6 8 10.5 4.7-1.9 8-5.5 8-10.5V5z"/><path fill="currentColor" stroke="none" d="M12 2 4 5v6.5c0 5 3.3 8.6 8 10.5z"/></svg>
+          </div>
+          <div>
+            <strong>Cloudflare Access protected · Demo preview</strong>
+            <span>The identity and policy check shown here is simulated locally.</span>
+          </div>
+        </div>
+      </section>
+
+      <a class="button" href="./server-login.html">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity=".45" d="M4 12h15"/><path fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" d="m13 6 6 6-6 6"/></svg>
+        Continue with Cloudflare Access · Demo
+      </a>
+
+      <p class="fine">
+        No real authentication is performed. This demo never accepts a Portal password,
+        contacts an identity provider, or connects to the school system.
+      </p>
+    </main>
+  </body>
+</html>

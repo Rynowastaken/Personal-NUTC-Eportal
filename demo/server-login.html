@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
+    <meta name="referrer" content="no-referrer">
+    <title>登入 ePortal · NUTC Portal · Demo</title>
+    <link rel="icon" href="../public/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../frontend/src/styles.css" />
+    <link rel="stylesheet" href="../public/tile-wall.css" />
+    <link rel="stylesheet" href="../public/icons.css" />
+    <link rel="stylesheet" href="./welcome.css" />
+  </head>
+  <body
+    class="welcome-portal-page min-h-screen overflow-x-hidden bg-[#141018] font-sans text-[var(--foreground)] antialiased"
+    data-page="server"
+  >
+    <aside class="welcome-demo-ribbon" role="note">
+      <span class="welcome-demo-badge"><span></span> DEMO MODE</span>
+      <span class="welcome-demo-disclaimer">純示範 · 不會登入、收集或傳送資料</span>
+      <a href="./index.html" class="welcome-demo-home">示範首頁</a>
+    </aside>
+    <div
+      id="portalBackdrop"
+      class="fixed inset-0 -z-20 bg-cover bg-center bg-fixed"
+      aria-hidden="true"
+    ></div>
+    <div
+      class="pointer-events-none fixed inset-0 -z-10 bg-[linear-gradient(180deg,rgba(20,16,24,.12),rgba(20,16,24,.72))]"
+      aria-hidden="true"
+    ></div>
+
+    <main
+      class="welcome-login-main mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 py-4 sm:px-6 sm:py-5"
+    >
+      <header class="flex min-h-14 items-center gap-3">
+        <button
+          id="closeButton"
+          class="inline-flex min-h-[42px] items-center gap-2 px-3 text-sm font-semibold rounded-[5px] border border-white/[.12] bg-white/[.07] text-[var(--foreground)] transition hover:bg-white/[.10]"
+          type="button"
+        >
+          <i data-icon="arrow-left" class="h-4 w-4"></i>
+          <span>返回</span>
+        </button>
+
+        <div class="min-w-0">
+          <h1 class="truncate text-[28px] font-light leading-tight tracking-[-0.03em] sm:text-[34px]">
+            登入 ePortal
+          </h1>
+        </div>
+      </header>
+
+      <section
+        class="flex min-h-[52px] items-center gap-3 rounded-[8px] border border-white/[.12] bg-[rgba(12,10,14,.34)] px-4 shadow-[0_1px_2px_rgba(0,0,0,.18)] backdrop-blur-[18px] backdrop-saturate-[170%]"
+      >
+        <span
+          id="statusDot"
+          class="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--accent)] shadow-[0_0_0_4px_rgba(255,255,255,.05)]"
+        ></span>
+        <strong id="statusTitle" class="text-sm font-semibold">等待示範登入</strong>
+      </section>
+
+      <section
+        id="pageCard"
+        class="rounded-[8px] border border-white/[.12] bg-[rgba(12,10,14,.34)] p-4 shadow-[0_1px_2px_rgba(0,0,0,.18)] backdrop-blur-[18px] backdrop-saturate-[170%] sm:p-5"
+      >
+        <div class="flex items-center gap-3">
+          <div
+            class="grid h-10 w-10 shrink-0 place-items-center icon-tile"
+            aria-hidden="true"
+          >
+            <i data-icon="key-round" class="h-5 w-5"></i>
+          </div>
+          <h2 id="pageTitle" class="truncate text-lg font-semibold tracking-[-0.025em]">
+            ePortal 登入示範
+          </h2>
+        </div>
+
+        <div id="messageList" class="mt-4 grid gap-2">
+          <p class="welcome-demo-inline-note">下列為固定的虛構示範資料。欄位不可編輯，請勿提供任何真實帳密或驗證碼。</p>
+        </div>
+        <!-- Deliberately no forms, input elements, editable surfaces or credential handling. -->
+        <div id="bridgePreview" class="mt-4" aria-label="不可編輯的示範登入欄位">
+          <div id="fieldList" class="grid gap-4">
+            <div class="grid gap-1.5">
+              <span class="text-sm font-semibold text-[var(--muted)]">帳號（示意）</span>
+              <div class="welcome-faux-field" aria-disabled="true">DEMO-STUDENT</div>
+            </div>
+            <div class="grid gap-1.5">
+              <span class="text-sm font-semibold text-[var(--muted)]">密碼（示意）</span>
+              <div class="welcome-faux-field" aria-disabled="true"><span aria-hidden="true">••••••••</span><span class="welcome-faux-caption">固定示意內容</span></div>
+            </div>
+            <div class="grid gap-1.5">
+              <span class="text-sm font-semibold text-[var(--muted)]">驗證碼（示意）</span>
+              <div class="welcome-faux-code-row">
+                <div class="welcome-faux-field" aria-disabled="true">示範碼</div>
+                <div class="welcome-faux-captcha" aria-label="非真正驗證碼">DEMO</div>
+              </div>
+            </div>
+          </div>
+          <div id="actionList" class="mt-5 grid gap-2">
+            <button id="demoSubmit" type="button" class="portal-button min-h-[48px] w-full rounded-[5px] px-4 text-sm font-semibold">模擬登入</button>
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="busyCard"
+        class="hidden rounded-[8px] border border-[#e8b86d]/30 bg-[rgba(12,10,14,.42)] p-5 text-center shadow-[0_1px_2px_rgba(0,0,0,.18)] backdrop-blur-[18px] backdrop-saturate-[170%]"
+        style="border-color: color-mix(in srgb, var(--accent) 32%, transparent);"
+      >
+        <div
+          class="mx-auto grid h-11 w-11 place-items-center icon-tile"
+          aria-hidden="true"
+        >
+          <i data-icon="loader-2" class="h-5 w-5 animate-spin"></i>
+        </div>
+        <h2 id="busyTitle" class="mt-3 text-lg font-semibold">Server ePortal 正在忙碌</h2>
+        <p
+          id="busyMessage"
+          class="mx-auto mt-2 max-w-md text-sm font-medium leading-6 text-[var(--muted)]"
+        >
+          模擬其他背景作業正在使用瀏覽器設定檔。此畫面只會在本機展示重試。
+        </p>
+        <p
+          id="busyCountdown"
+          class="mx-auto mt-2 max-w-md text-xs font-semibold tabular-nums text-[var(--accent)]"
+          aria-live="polite"
+        >
+          將於 3 秒後模擬重試…
+        </p>
+        <p
+          id="busyLongWaitNote"
+          class="hidden mx-auto mt-2 max-w-md text-xs font-medium leading-5 text-[var(--muted)]"
+        >
+          等待時間較長，您可按「立即重試」或稍後再回來。
+        </p>
+        <div class="mt-4 flex flex-wrap justify-center gap-2">
+          <button
+            id="busyRetryButton"
+            type="button"
+            class="portal-button inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[5px] px-4 text-sm font-semibold"
+          >
+            <i data-icon="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
+            立即重試
+          </button>
+          <a
+            href="./index.html"
+            class="inline-flex min-h-[44px] items-center justify-center rounded-[5px] border border-white/[.12] bg-white/[.07] px-4 text-sm font-semibold text-[var(--foreground)] transition hover:bg-white/[.10] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--primary-ring)]"
+          >
+            回到示範首頁
+          </a>
+        </div>
+      </section>
+
+      <section
+        id="errorCard"
+        class="hidden rounded-[8px] border border-[#f07178]/20 bg-[rgba(12,10,14,.42)] p-5 text-center shadow-[0_1px_2px_rgba(0,0,0,.18)] backdrop-blur-[18px] backdrop-saturate-[170%]"
+      >
+        <div
+          class="mx-auto grid h-11 w-11 place-items-center icon-tile danger"
+          aria-hidden="true"
+        >
+          <i data-icon="triangle-alert" class="h-5 w-5"></i>
+        </div>
+        <h2 id="errorTitle" class="mt-3 text-lg font-semibold">無法登入</h2>
+        <p
+          id="errorMessage"
+          class="mx-auto mt-2 max-w-md text-sm font-medium leading-6 text-[var(--muted)]"
+        >這是預設的登入失敗展示，不代表真實學校系統的狀態。</p>
+        <p id="errorCode" class="mx-auto mt-2 max-w-md break-all font-mono text-xs text-[var(--muted)]"></p>
+        <div class="mt-4 flex flex-wrap justify-center gap-2">
+          <button
+            id="retryButton"
+            type="button"
+            class="portal-button inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[5px] px-4 text-sm font-semibold"
+          >
+            <i data-icon="refresh-cw" class="h-4 w-4" aria-hidden="true"></i>
+            重試登入
+          </button>
+          <a
+            href="./index.html"
+            class="inline-flex min-h-[44px] items-center justify-center rounded-[5px] border border-white/[.12] bg-white/[.07] px-4 text-sm font-semibold text-[var(--foreground)] transition hover:bg-white/[.10] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--primary-ring)]"
+          >
+            回到示範首頁
+          </a>
+        </div>
+      </section>
+      <section id="successCard" class="hidden rounded-[8px] border border-white/[.12] bg-[rgba(12,10,14,.42)] p-5 text-center shadow-[0_1px_2px_rgba(0,0,0,.18)] backdrop-blur-[18px] backdrop-saturate-[170%]">
+        <div class="mx-auto grid h-11 w-11 place-items-center icon-tile welcome-success" aria-hidden="true"><i data-icon="check" class="h-5 w-5"></i></div>
+        <h2 class="mt-3 text-lg font-semibold">示範登入完成</h2>
+        <p class="mx-auto mt-2 max-w-md text-sm font-medium leading-6 text-[var(--muted)]">已模擬完成登入流程。未建立真實工作階段，也未傳送任何資料。</p>
+        <div class="mt-4 flex flex-wrap justify-center gap-2">
+          <a class="portal-button inline-flex min-h-[44px] items-center justify-center rounded-[5px] px-4 text-sm font-semibold" href="./index.html">回到示範首頁</a>
+          <a id="serverOpenDemo" class="welcome-secondary" href="./launch.html?target=ais">試用開啟系統</a>
+        </div>
+      </section>
+      <section class="welcome-scenarios" aria-label="切換登入示範狀態">
+        <span>示範狀態</span>
+        <button type="button" data-server-scenario="ready">登入畫面</button>
+        <button type="button" data-server-scenario="busy">忙碌</button>
+        <button type="button" data-server-scenario="error">失敗</button>
+      </section>
+    </main>
+    <script type="module" src="./welcome.js"></script>
+
+  </body>
+</html>
