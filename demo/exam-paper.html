@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'" />
+    <title>試卷工坊 · NUTC Portal Demo</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23991b1b'/%3E%3Crect x='5' y='5' width='54' height='54' rx='8' fill='none' stroke='%23ffffff' stroke-opacity='0.35' stroke-width='2'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='serif' font-size='34' font-weight='700' fill='%23ffffff'%3E%E8%A9%A6%3C/text%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="將 TronClass 匯出之 Markdown 試題轉成標準台灣 B4／A4 試卷，支援壓感觸控筆手寫與匯出 PDF。"
+    />
+
+  </head>
+  <body>
+    <header class="app-chrome" id="app-chrome">
+      <div class="brand-cluster">
+        <a href="./tronclass.html" class="back-portal-btn" title="返回 TronClass" aria-label="返回 TronClass">
+          <i data-icon="arrow-left" class="tb-icon"></i>
+        </a>
+        <div class="brand-seal" aria-hidden="true">試</div>
+        <span class="demo-exam-mark" title="公開示範 · 不連線校務系統">DEMO</span>
+        <div class="brand-text">
+          <span class="brand-name">試卷工坊</span>
+          <span class="brand-sub" id="doc-badge">NUTC Portal</span>
+        </div>
+      </div>
+
+      <div
+        class="studio-toolbar"
+        id="studio-toolbar"
+        role="toolbar"
+        focusgroup="toolbar wrap"
+        aria-label="Exam paper and writing tools"
+        aria-controls="paper-stage"
+      >
+        <div role="group" aria-label="Import document" class="tb-group tb-import">
+          <button
+            type="button"
+            class="tb-btn tb-btn-labeled"
+            id="btn-import"
+            command="show-modal"
+            commandfor="import-dialog"
+            title="匯入或貼上 Markdown 試卷"
+          >
+            <i data-icon="file-up" class="tb-icon"></i>
+            <span class="tb-label">匯入 .md</span>
+          </button>
+        </div>
+
+        <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
+
+        <div role="group" aria-label="Writing tools" class="tb-group tb-tools">
+          <button type="button" class="tb-btn tool-btn" data-tool="pen" aria-pressed="true" aria-label="鋼筆 / 手寫筆 (P)" title="鋼筆 / 手寫筆 (P)">
+            <i data-icon="pencil" class="tb-icon"></i>
+          </button>
+          <button type="button" class="tb-btn tool-btn" data-tool="highlighter" aria-pressed="false" aria-label="螢光筆 (H)" title="螢光筆 (H)">
+            <i data-icon="highlighter" class="tb-icon"></i>
+          </button>
+          <button type="button" class="tb-btn tool-btn" data-tool="eraser" aria-pressed="false" aria-label="筆畫橡皮擦 (E)" title="筆畫橡皮擦 (E)">
+            <i data-icon="eraser" class="tb-icon"></i>
+          </button>
+          <button type="button" class="tb-btn tool-btn" data-tool="hand" aria-pressed="false" aria-label="捲動 / 選取文字 (V)" title="捲動 / 選取文字 (V)">
+            <i data-icon="hand" class="tb-icon"></i>
+          </button>
+        </div>
+
+        <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
+
+        <div role="group" aria-label="Ink colors" class="tb-group tb-colors color-swatches" id="color-swatches">
+          <button type="button" class="swatch-btn" data-color="#1a3668" style="--swatch: #1a3668;" aria-pressed="true" aria-label="藍筆 Exam Blue" title="藍筆 (1)"></button>
+          <button type="button" class="swatch-btn" data-color="#1f2328" style="--swatch: #1f2328;" aria-pressed="false" aria-label="黑筆 Ink Black" title="黑筆 (2)"></button>
+          <button type="button" class="swatch-btn" data-color="#b91c1c" style="--swatch: #b91c1c;" aria-pressed="false" aria-label="紅筆 Grading Red" title="紅筆 (3)"></button>
+          <button type="button" class="swatch-btn" data-color="#166534" style="--swatch: #166534;" aria-pressed="false" aria-label="綠筆 Forest Green" title="綠筆 (4)"></button>
+        </div>
+
+        <div role="group" aria-label="Stroke width" class="tb-group tb-size size-group">
+          <label class="sr-only" for="stroke-size">筆跡粗細</label>
+          <input type="range" id="stroke-size" min="1" max="6" step="0.2" value="2.2" title="筆跡粗細" />
+          <span class="size-preview-wrap" aria-hidden="true">
+            <span class="size-preview-dot" id="size-preview-dot"></span>
+          </span>
+        </div>
+
+        <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
+
+        <div role="group" aria-label="Undo and redo" class="tb-group tb-history">
+          <button type="button" class="tb-btn" id="btn-undo" aria-disabled="true" aria-label="復原 (Ctrl+Z)" title="復原 (Ctrl+Z)">
+            <i data-icon="undo" class="tb-icon"></i>
+          </button>
+          <button type="button" class="tb-btn" id="btn-redo" aria-disabled="true" aria-label="重做 (Ctrl+Shift+Z)" title="重做 (Ctrl+Shift+Z)">
+            <i data-icon="redo" class="tb-icon"></i>
+          </button>
+        </div>
+
+        <span role="separator" aria-orientation="vertical" class="tb-sep"></span>
+
+        <div role="group" aria-label="Paper settings and export" class="tb-group tb-actions">
+          <button
+            type="button"
+            class="tb-btn tb-btn-labeled"
+            id="btn-settings"
+            popovertarget="settings-popover"
+            aria-expanded="false"
+            aria-controls="settings-popover"
+            title="試卷排版與筆壓設定"
+          >
+            <i data-icon="sliders" class="tb-icon"></i>
+            <span class="tb-label">排版</span>
+          </button>
+
+          <button
+            type="button"
+            class="tb-btn tb-btn-primary"
+            id="btn-export-open"
+            command="show-modal"
+            commandfor="export-dialog"
+            title="匯出為 PDF"
+          >
+            <i data-icon="download" class="tb-icon"></i>
+            <span>匯出 PDF</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="pressure-pill" id="pressure-pill" aria-label="筆壓感測指示">
+        <span class="pressure-dot" id="pressure-dot"></span>
+        <span class="pressure-meter" aria-hidden="true">
+          <span class="pressure-fill" id="pressure-fill"></span>
+        </span>
+        <span class="pressure-label" id="pressure-label">筆壓</span>
+      </div>
+    </header>
+
+    <p role="status" class="sr-only" id="status-announcer"></p>
+    <div class="gesture-toast" id="gesture-toast" aria-hidden="true"></div>
+
+    <div id="settings-popover" popover class="settings-popover" aria-label="試卷排版與手寫設定">
+      <div class="pop-header">
+        <strong>試卷排版與筆壓設定</strong>
+        <button type="button" class="pop-close" popovertarget="settings-popover" popovertargetaction="hide" aria-label="關閉設定">✕</button>
+      </div>
+
+      <div class="pop-section">
+        <label class="pop-field">
+          <span>紙張規格</span>
+          <select id="opt-paper-size">
+            <option value="B4">B4 台灣大考卷 (257×364mm)</option>
+            <option value="A4">A4 標準卷 (210×297mm)</option>
+          </select>
+        </label>
+
+        <label class="pop-field">
+          <span>欄數配置</span>
+          <select id="opt-columns">
+            <option value="2">雙欄（標準段考／學測）</option>
+            <option value="1">單欄（寬敞作答）</option>
+          </select>
+        </label>
+
+        <label class="pop-field">
+          <span>選項標記</span>
+          <select id="opt-option-style">
+            <option value="alpha">(A) (B) (C) (D)</option>
+            <option value="numeric">(1) (2) (3) (4)</option>
+            <option value="circled">① ② ③ ④</option>
+          </select>
+        </label>
+
+        <label class="pop-field">
+          <span>每題計算空間</span>
+          <select id="opt-scratch-space">
+            <option value="compact">緊湊</option>
+            <option value="normal" selected>標準</option>
+            <option value="spacious">寬裕（適合計算）</option>
+            <option value="extra">特大計算區</option>
+          </select>
+        </label>
+
+        <label class="pop-field">
+          <span>計算區底紋</span>
+          <select id="opt-scratch-guide">
+            <option value="none">純白空白</option>
+            <option value="dots">淡雅點陣</option>
+            <option value="lines">淡雅橫線</option>
+            <option value="grid">計算方格</option>
+          </select>
+        </label>
+
+        <label class="pop-field">
+          <span>答案欄（填寫區）</span>
+          <select id="opt-answer-grid">
+            <option value="top">置於第一頁上方</option>
+            <option value="bottom">置於最後一頁下方</option>
+            <option value="none">不顯示</option>
+          </select>
+        </label>
+
+        <label class="pop-field">
+          <span>紙張底色</span>
+          <select id="opt-paper-tone">
+            <option value="warm">護眼試卷紙</option>
+            <option value="white">純白列印紙</option>
+          </select>
+        </label>
+
+        <label class="pop-field">
+          <span>筆壓靈敏度</span>
+          <select id="opt-sensitivity">
+            <option value="soft">輕柔（輕壓即粗）</option>
+            <option value="standard" selected>標準</option>
+            <option value="firm">硬朗（重壓加粗）</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="pop-toggles">
+        <label class="pop-check">
+          <input type="checkbox" id="opt-frame" checked />
+          <span>經典外粗內細雙線框</span>
+        </label>
+        <label class="pop-check">
+          <input type="checkbox" id="opt-binding" checked />
+          <span>左側裝訂線／彌封區</span>
+        </label>
+        <label class="pop-check">
+          <input type="checkbox" id="opt-brackets" checked />
+          <span>題號前括號作答區 <code>(　)</code></span>
+        </label>
+        <label class="pop-check">
+          <input type="checkbox" id="opt-qmeta" checked />
+          <span>顯示題型與配分標籤</span>
+        </label>
+        <label class="pop-check">
+          <input type="checkbox" id="opt-palm" />
+          <span>防誤觸（僅接受觸控筆，手指捲動）</span>
+        </label>
+        <label class="pop-check">
+          <input type="checkbox" id="opt-xiaomi-keys" checked />
+          <span>小米筆側鍵（攔截翻頁鍵切換橡皮擦／螢光筆）</span>
+        </label>
+        <label class="pop-check">
+          <input type="checkbox" id="opt-gestures" checked />
+          <span>多指手勢（雙指點復原・三指點重做・三指左／右滑換橡皮擦／螢光筆・四指點換橡皮擦）</span>
+        </label>
+      </div>
+
+      <div class="pop-stylus-bind">
+        <div class="pop-stylus-row">
+          <button type="button" class="btn-primary-soft" id="btn-bind-pen">偵測小米筆／側鍵</button>
+          <button type="button" class="btn-subtle" id="btn-clear-pen-bind" hidden>清除綁定</button>
+        </div>
+        <p class="pop-stylus-status" id="pen-bind-status">
+          支援側鍵按住擦除、懸停按鍵切換；若 Via 瀏覽器以按鍵送出可點此偵測綁定。
+        </p>
+      </div>
+
+      <div class="pop-actions">
+        <button type="button" class="btn-subtle" id="btn-clear-page">清除本頁筆跡</button>
+        <button type="button" class="btn-danger-outline" id="btn-clear-all">清除全部筆跡</button>
+      </div>
+    </div>
+
+    <main class="desk-viewport" id="desk-viewport">
+      <div class="drop-overlay" id="drop-overlay" hidden>
+        <div class="drop-card">
+          <i data-icon="file-up" class="drop-icon"></i>
+          <strong>放開以載入 Markdown 試卷</strong>
+          <span>支援 <code>.md</code> / <code>.txt</code> 格式</span>
+        </div>
+      </div>
+
+      <div class="paper-zoom-wrapper" id="paper-zoom-wrapper">
+        <div class="paper-stage" id="paper-stage"></div>
+      </div>
+    </main>
+
+    <nav class="floating-nav" id="floating-nav" aria-label="Page and zoom navigation">
+      <button type="button" class="fn-btn" id="btn-prev-page" aria-label="上一頁" title="上一頁">
+        <i data-icon="left" class="tb-icon"></i>
+      </button>
+      <span class="fn-indicator" id="page-indicator">1 / 1</span>
+      <button type="button" class="fn-btn" id="btn-next-page" aria-label="下一頁" title="下一頁">
+        <i data-icon="right" class="tb-icon"></i>
+      </button>
+      <span class="fn-sep" aria-hidden="true"></span>
+      <button type="button" class="fn-btn" id="btn-zoom-out" aria-label="縮小" title="縮小">−</button>
+      <button type="button" class="fn-zoom-label" id="btn-zoom-fit" title="自動符合視窗寬度">100%</button>
+      <button type="button" class="fn-btn" id="btn-zoom-in" aria-label="放大" title="放大">+</button>
+    </nav>
+
+    <input type="file" id="md-file-input" accept=".md,.markdown,.txt" hidden />
+
+    <dialog id="import-dialog" class="studio-dialog" closedby="any" aria-labelledby="import-dialog-title">
+      <div class="dialog-head">
+        <h1 id="import-dialog-title">匯入試卷 Markdown</h1>
+        <form method="dialog">
+          <button value="cancel" class="dialog-x" aria-label="關閉">✕</button>
+        </form>
+      </div>
+      <div class="dialog-body">
+        <p class="dialog-desc">
+          從 TronClass 測驗頁面可直接一鍵送出至試卷工坊，亦可上傳或拖放 <code>.md</code> 檔案或貼上題目內容。
+        </p>
+
+        <div class="import-dropzone" id="modal-dropzone">
+          <button type="button" class="btn-primary-soft" id="btn-choose-file">選擇 .md 檔案</button>
+          <button type="button" class="btn-subtle" id="btn-load-sample">載入範例試題</button>
+          <span class="dz-hint">或拖曳檔案至此視窗</span>
+        </div>
+
+        <label class="md-editor-label" for="md-textarea">直接編輯／貼上 Markdown：</label>
+        <textarea
+          id="md-textarea"
+          class="md-textarea"
+          spellcheck="false"
+          placeholder="# 試卷標題&#10;&#10;- 測驗編號：DEMO&#10;- 總分：100 分&#10;&#10;## 第 1 題（單選，2 分）&#10;&#10;題目敘述...&#10;&#10;1. 選項 A&#10;2. 選項 B&#10;3. 選項 C&#10;4. 選項 D"
+        ></textarea>
+
+        <p id="demo-import-error" class="demo-exam-inline-error" role="alert" hidden></p>
+        <label class="pop-check compact-check">
+          <input type="checkbox" id="opt-clear-ink-on-import" checked />
+          <span>匯入新試卷時同時清除舊筆跡</span>
+        </label>
+      </div>
+      <form method="dialog" class="dialog-foot">
+        <button value="cancel" class="btn-subtle">取消</button>
+        <button value="apply" class="btn-primary-solid" id="btn-apply-md">產生試卷</button>
+      </form>
+    </dialog>
+
+    <dialog id="export-dialog" class="studio-dialog" closedby="any" aria-labelledby="export-dialog-title">
+      <div class="dialog-head">
+        <h1 id="export-dialog-title">匯出 PDF</h1>
+        <form method="dialog">
+          <button value="cancel" class="dialog-x" aria-label="關閉">✕</button>
+        </form>
+      </div>
+      <div class="dialog-body">
+        <label class="pop-field">
+          <span>檔名</span>
+          <input type="text" id="export-filename" class="text-input" value="exam-paper" />
+        </label>
+
+        <fieldset class="radio-fieldset">
+          <legend>匯出內容</legend>
+          <label class="radio-card">
+            <input type="radio" name="export-mode" value="annotated" checked />
+            <span>
+              <strong>含手寫作答筆跡</strong>
+              <small>將試卷與所有壓感筆跡、螢光筆合併為 PDF</small>
+            </span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="export-mode" value="blank" />
+            <span>
+              <strong>僅空白試卷</strong>
+              <small>不含筆跡，適合列印紙本給他人練習</small>
+            </span>
+          </label>
+        </fieldset>
+
+        <label class="pop-field">
+          <span>畫質解析度</span>
+          <select id="export-scale">
+            <option value="2" selected>高畫質 (2×，推薦・速度平衡)</option>
+            <option value="3">印刷級 (3×，檔案較大)</option>
+          </select>
+        </label>
+
+        <div class="export-progress" id="export-progress" hidden>
+          <div class="progress-meta">
+            <span id="export-progress-text">正在準備匯出…</span>
+            <span id="export-progress-pct">0%</span>
+          </div>
+          <progress id="export-progress-bar" max="100" value="0"></progress>
+        </div>
+
+        <p id="demo-export-error" class="demo-exam-inline-error" role="alert" hidden></p>
+        <p class="export-tip">
+          提示：如需極致清晰之向量文字，也可點擊下方「列印／向量 PDF」使用瀏覽器的「另存為 PDF」功能。
+        </p>
+      </div>
+      <div class="dialog-foot spread">
+        <button type="button" class="btn-subtle" id="btn-print-vector">列印／向量 PDF</button>
+        <div class="dialog-foot-right">
+          <form method="dialog">
+            <button value="cancel" class="btn-subtle" id="btn-export-cancel">取消</button>
+          </form>
+          <button type="button" class="btn-primary-solid" id="btn-export-confirm">下載 PDF</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="confirm-dialog" class="studio-dialog studio-dialog-sm" aria-labelledby="confirm-dialog-title">
+      <div class="dialog-head">
+        <h1 id="confirm-dialog-title">確定清除筆跡？</h1>
+      </div>
+      <div class="dialog-body">
+        <p id="confirm-dialog-msg" class="dialog-desc">清除後仍可按 Ctrl+Z 復原。</p>
+      </div>
+      <form method="dialog" class="dialog-foot">
+        <button value="cancel" class="btn-subtle" autofocus>取消</button>
+        <button value="confirm" class="btn-danger-solid">確定清除</button>
+      </form>
+    </dialog>
+
+    <noscript>需要啟用 JavaScript 才能使用試卷工坊示範。</noscript>
+    <script type="module" src="./exam-paper-entry.js"></script>
+  </body>
+</html>

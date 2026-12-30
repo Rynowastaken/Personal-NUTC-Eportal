@@ -1,0 +1,55 @@
+/* Keep the production stationery UI and expose the one necessary demo badge. */
+.demo-exam-mark {
+  background: #fff4e5;
+  color: #78350f;
+  border: 1px solid #d7aa72;
+  border-radius: 6px;
+  padding: 3px 5px;
+  font: 700 10px/1.1 var(--font-mono);
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
+:root {
+  /* The production Google Fonts faces are external. Local CJK alternatives keep
+     the same stationery typography without fetching a remote asset. */
+  --font-ui: "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --font-exam-serif: "Source Serif 4", "Noto Serif TC", "Noto Serif CJK TC", "PMingLiU", "MingLiU", "Songti TC", Georgia, serif;
+  --font-exam-sans: "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+.demo-exam-toast {
+  position: fixed;
+  z-index: 99;
+  left: 50%;
+  bottom: 76px;
+  transform: translateX(-50%);
+  background: #24364e;
+  color: white;
+  padding: 12px 16px;
+  border-radius: 9px;
+  max-width: calc(100vw - 28px);
+  box-shadow: 0 6px 20px #0002;
+  text-align: center;
+  font-size: 13px;
+  pointer-events: none;
+}
+.demo-exam-toast[hidden] { display: none; }
+@media (max-width: 360px) {
+  .demo-exam-mark { padding-inline: 4px; font-size: 9px; }
+  .app-chrome { gap: 6px 4px; }
+  .brand-cluster { gap: 3px; }
+}
+@media print {
+  .demo-exam-toast { display: none !important; }
+}
+/* At high manual zoom, let horizontal scrolling reach both sheet edges. */
+.desk-viewport { justify-content: safe center; }
+.demo-exam-inline-error {
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
+  padding: 9px 12px;
+  margin: 7px 0;
+  font-size: 13px;
+}
+.demo-exam-inline-error[hidden] { display: none; }
